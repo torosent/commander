@@ -102,6 +102,8 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | In compare: show line differences | Space |
 | Free Up Space | ⌘⇧K |
 | In Free Up Space: choose, trash the chosen, show in panel, empty the Trash | Space, Return, G, E then D |
+| In Free Up Space: choose the group, all, none, invert | ⇧Space or click its heading, ⌘A, ⇧⌘A, * |
+| In Free Up Space: largest in Home or this folder | 1 2 |
 | Find Files | ⌘F |
 | In Find: this folder, this volume, all volumes | ⌘1 ⌘2 ⌘3 |
 | In results: stop the search, then close the tab | Esc |
@@ -424,6 +426,8 @@ Decided in M9:
 - Only what tools make again starts chosen: app caches outside `com.apple.*`, `~/.cache`, Xcode DerivedData, simulator caches, aerial wallpapers, Copilot logs, and old versions with the newest kept. Installers in Downloads, Xcode archives, and `dist` or `build` folders are listed but never chosen for you.
 - A build folder counts only beside the file that made it: `node_modules` beside `package.json`, `.venv` holding `pyvenv.cfg`, `.build` beside `Package.swift`, `target` beside `Cargo.toml`. Projects are looked for four levels into `~/projects`, `~/takehome` and `~/Developer`. Links are never suggested or followed.
 - Sizes are space on disk, so a sparse disk image counts what it really takes. The largest list skips a folder that's mostly one listed item, so each size shows once, and hides anything a suggestion already covers.
+- Suggestions always come from the home folder, and the heading says so. The largest list looks in Home by default, with the active panel's folder as the other choice, because a list from one place under a heading naming another was unclear. Anything chosen in the old list is dropped when the scope changes, so nothing off screen can be trashed.
+- A group's heading shows whether all, some or none of it is chosen, and clicking it chooses or clears the whole group. The Mark menu acts on the cleanup rows while the screen is open, so ⌘A means the same thing everywhere.
 - Empty Trash asks in the status bar like any permanent delete, D to confirm, and removes only what the Trash held when last looked at. It covers the home folder's Trash, not other volumes'.
 
 ## Open questions

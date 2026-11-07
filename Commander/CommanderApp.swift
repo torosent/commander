@@ -154,10 +154,11 @@ private struct BrowseCommands: Commands {
                 .disabled(!workspace.canMoveTabs)
         }
         CommandMenu("Mark") {
-            Button("Mark or Unmark") { panel.toggleMark() }
-            Button("Mark All") { panel.markAll() }
-            Button("Invert Marks") { panel.invertMarks() }
-            Button("Clear Marks") { panel.clearMarks() }
+            // On the cleanup screen, marking is choosing, so these act on its rows instead of the hidden panel.
+            Button("Mark or Unmark") { if let cleanup = workspace.cleanupSession { cleanup.toggle() } else { panel.toggleMark() } }
+            Button("Mark All") { if let cleanup = workspace.cleanupSession { cleanup.chooseAll() } else { panel.markAll() } }
+            Button("Invert Marks") { if let cleanup = workspace.cleanupSession { cleanup.invertChoice() } else { panel.invertMarks() } }
+            Button("Clear Marks") { if let cleanup = workspace.cleanupSession { cleanup.chooseNone() } else { panel.clearMarks() } }
             Divider()
             Button("Mark by Pattern…") { workspace.beginPattern(marks: true) }
             Button("Unmark by Pattern…") { workspace.beginPattern(marks: false) }
