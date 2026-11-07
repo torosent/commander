@@ -462,7 +462,7 @@ public final class Workspace {
         guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, cleanupSession == nil, !hasOpenField else { return }
         if viewer != nil { closeViewer() }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        cleanupSession = CleanupSession(folder: active.isInsideArchive ? home : active.location, home: home)
+        cleanupSession = CleanupSession(here: active.isInsideArchive ? home : active.location, home: home)
     }
 
     public func closeCleanup() {

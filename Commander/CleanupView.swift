@@ -5,7 +5,7 @@ import SwiftUI
 /// Nothing here changes anything until Return, so this screen is the Trash's preview.
 struct CleanupView: View {
     let workspace: Workspace
-    let session: CleanupSession
+    @Bindable var session: CleanupSession
 
     @FocusState private var isFocused: Bool
 
@@ -28,7 +28,17 @@ struct CleanupView: View {
     private var header: some View {
         HStack(spacing: 12) {
             Text("Free Up Space").fontWeight(.semibold).foregroundStyle(Theme.ink)
-            Text("Largest in \(session.folder.path)").lineLimit(1).truncationMode(.head)
+            Text("Suggestions come from your home folder.").lineLimit(1)
+            if session.hasScopeChoice {
+                Text("Largest in")
+                Picker("Largest in", selection: $session.isLargestInHome) {
+                    Text("Home  1").tag(true)
+                    Text("\(session.here.lastPathComponent)  2").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
             Spacer()
             if session.trashSize > 0 {
                 Text("Trash holds \(FileSize.format(session.trashSize))").lineLimit(1)
@@ -67,7 +77,7 @@ struct CleanupView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(rows.indices, id: \.self) { index in
                         if index == 0 || rows[index - 1].group != rows[index].group {
-                            groupHead(rows[index].group).frame(height: 20)
+                            groupHead(rows[index].group, rows: rows).frame(height: 20)
                         }
                         CleanupRowView(item: rows[index], isChosen: session.chosen.contains(rows[index].url), isCursor: index == session.cursor) {
                             session.cursor = index
@@ -81,7 +91,7 @@ struct CleanupView: View {
                         .id(index)
                     }
                     if session.isMeasuring {
-                        if rows.last?.group != "Largest" { groupHead("Largest").frame(height: 20) }
+                        if rows.last?.group != "Largest" { groupHead("Largest", rows: rows).frame(height: 20) }
                         Text("Measuring… \(session.scanned.formatted()) files")
                             .foregroundStyle(Theme.dim)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -101,14 +111,29 @@ struct CleanupView: View {
         }
     }
 
-    private func groupHead(_ group: String) -> some View {
-        HStack {
-            Text(group).fontWeight(.semibold).foregroundStyle(Theme.ink)
+    /// A click chooses the whole group, or clears it when it's all chosen.
+    private func groupHead(_ group: String, rows: [CleanupItem]) -> some View {
+        let urls = rows.filter { $0.group == group }.map(\.url)
+        let count = urls.count { session.chosen.contains($0) }
+        let title = group == "Largest" ? "Largest in \(session.isLargestInHome ? "Home" : session.here.lastPathComponent)" : group
+        return HStack(spacing: 0) {
+            ZStack {
+                if !urls.isEmpty { GroupMark(state: count == 0 ? .none : count == urls.count ? .all : .some) }
+            }
+            .frame(width: 28)
+            Text(title).fontWeight(.semibold).foregroundStyle(Theme.ink).padding(.trailing, 8)
             Text(Self.note(of: group)).foregroundStyle(Theme.dim)
             Spacer()
         }
-        .padding(.leading, 36)
-        .accessibilityAddTraits(.isHeader)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            isFocused = true
+            session.toggleGroup(group)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(count) of \(urls.count) chosen")
+        .accessibilityAddTraits([.isHeader, .isButton])
+        .accessibilityAction { session.toggleGroup(group) }
     }
 
     private static func note(of group: String) -> String {
@@ -120,7 +145,11 @@ struct CleanupView: View {
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
-        // Anything held with a modifier is a shortcut meant for somewhere else.
+        if workspace.pending == nil, press.characters.lowercased() == "a", press.modifiers == .command || press.modifiers == [.command, .shift] {
+            press.modifiers.contains(.shift) ? session.chooseNone() : session.chooseAll()
+            return .handled
+        }
+        // Anything else held with a modifier is a shortcut meant for somewhere else.
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
         // Emptying the Trash asks in the status bar, and only D or Esc answer it.
         if let pending = workspace.pending {
@@ -135,7 +164,7 @@ struct CleanupView: View {
         case .downArrow: session.moveCursor(by: 1)
         case .pageUp: session.moveCursor(by: -30)
         case .pageDown: session.moveCursor(by: 30)
-        case .space: toggle()
+        case .space: press.modifiers.contains(.shift) ? session.toggleGroup() : toggle()
         case .return: workspace.runCleanup()
         case .escape:
             if workspace.report != nil { workspace.dismissReport() } else { workspace.closeCleanup() }
@@ -143,6 +172,9 @@ struct CleanupView: View {
             switch press.characters.lowercased() {
             case "e": workspace.emptyTrash()
             case "g": workspace.showCleanupItem()
+            case "*": session.invertChoice()
+            case "1" where session.hasScopeChoice: session.isLargestInHome = true
+            case "2" where session.hasScopeChoice: session.isLargestInHome = false
             default: return .ignored
             }
         }
@@ -195,6 +227,7 @@ private struct CleanupRowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.description(of: item, isChosen: isChosen))
         .accessibilityAddTraits(isCursor ? .isSelected : [])
+        .accessibilityAction { onLane() }
     }
 
     static func description(of item: CleanupItem, isChosen: Bool) -> String {
@@ -218,6 +251,31 @@ private struct CleanupRowView: View {
     }
 }
 
+/// A group's lane: all chosen, some, or none.
+private struct GroupMark: View {
+    enum State { case all, some, none }
+    let state: State
+
+    var body: some View {
+        switch state {
+        case .all:
+            Image(systemName: "trash")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(KeyTone.trash.ink)
+                .frame(width: 16, height: 16)
+                .background(KeyTone.trash.fill, in: Circle())
+        case .some:
+            Image(systemName: "minus")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(Theme.dim)
+                .frame(width: 14, height: 14)
+                .overlay(Circle().strokeBorder(Theme.dim, lineWidth: 1))
+        case .none:
+            Circle().strokeBorder(Theme.dim, lineWidth: 1).frame(width: 14, height: 14)
+        }
+    }
+}
+
 /// What a cleanup would trash, and the only way to start one.
 struct CleanupBar: View {
     let workspace: Workspace
@@ -235,7 +293,7 @@ struct CleanupBar: View {
             }
             Spacer()
             // A cleanup's result has to show here, or a file that couldn't move would go unnoticed.
-            Text(news ?? "Space chooses · G shows it in the panel · E empties the Trash")
+            Text(news ?? "Space chooses · ⇧Space the group · ⌘A all · ⇧⌘A none · G shows it in the panel")
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .foregroundStyle(news == nil ? Theme.dim : Theme.ink)

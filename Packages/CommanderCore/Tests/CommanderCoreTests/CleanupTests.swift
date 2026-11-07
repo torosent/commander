@@ -87,7 +87,7 @@ private func suggestions(_ home: TempFolder) -> [CleanupItem] {
         let home = try TempFolder()
         try home.file("Library/Caches/Homebrew/x", bytes: big)
         try home.file("Downloads/Tool.pkg", bytes: big)
-        let session = CleanupSession(folder: home.url.appending(path: "Notes"), home: home.url)
+        let session = CleanupSession(here: home.url.appending(path: "Notes"), home: home.url)
         await session.finished()
         #expect(session.chosenItems.map(\.url.lastPathComponent) == ["Homebrew"])
     }
@@ -96,18 +96,52 @@ private func suggestions(_ home: TempFolder) -> [CleanupItem] {
         let home = try TempFolder()
         try home.file("Library/Caches/Homebrew/x", bytes: big)
         try home.file("Library/Caches/Homebrew/y", bytes: big)
-        let session = CleanupSession(folder: home.url.appending(path: "Library"), home: home.url)
+        let session = CleanupSession(here: home.url.appending(path: "Library"), home: home.url)
         await session.finished()
         // The largest list mustn't repeat what a suggestion already covers.
         #expect(session.largest.allSatisfy { !$0.url.path.contains("Homebrew") })
         #expect(session.preview.items.count == 1)
     }
 
+    @Test func aGroupIsChosenWholeAndThenClearedWhole() async throws {
+        let home = try TempFolder()
+        try home.file("Library/Caches/Homebrew/x", bytes: big)
+        try home.file("Downloads/One.dmg", bytes: big)
+        try home.file("Downloads/Two.pkg", bytes: big)
+        let session = CleanupSession(here: home.url, home: home.url)
+        await session.finished()
+        session.cursor = session.rows.firstIndex { $0.group == "Your files" }!
+        session.toggleGroup()
+        #expect(session.chosen.count == 3)
+        session.toggleGroup()
+        #expect(session.chosenItems.map(\.url.lastPathComponent) == ["Homebrew"])
+        session.invertChoice()
+        #expect(session.chosen.count == 2)
+        session.chooseNone()
+        #expect(session.chosen.isEmpty)
+        session.chooseAll()
+        #expect(session.chosen.count == 3)
+    }
+
+    @Test func theLargestListCanLookInThePanelsFolderInstead() async throws {
+        let home = try TempFolder()
+        let here = try home.folder("projects")
+        let session = CleanupSession(here: here, home: home.url)
+        #expect(session.hasScopeChoice)
+        #expect(session.folder == home.url)
+        session.isLargestInHome = false
+        #expect(session.folder == here)
+        #expect(session.isMeasuring)
+        await session.finished()
+        #expect(!session.isMeasuring)
+        #expect(!CleanupSession(here: home.url, home: home.url).hasScopeChoice)
+    }
+
     @Test func emptyingTheTrashRemovesOnlyWhatWasShown() async throws {
         let home = try TempFolder()
         try home.file(".Trash/old/a", bytes: big)
         try home.file(".Trash/older.zip", bytes: big)
-        let session = CleanupSession(folder: home.url, home: home.url)
+        let session = CleanupSession(here: home.url, home: home.url)
         await session.finished()
         #expect(session.trash.count == 2)
         #expect(session.trashSize >= Int64(big * 2))

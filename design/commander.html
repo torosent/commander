@@ -409,7 +409,7 @@ function bar(){
     html=`${ico('compare')}<b>${c.n?`${c.r} to Archive T7 · ${c.l} to dist`:'Nothing to sync'}</b>${c.d?`<span class="t-rm">${c.d} to Trash</span>`:''}${c.n?`<span>${fmt(c.b)} · ${c.s} skipped</span>`:''}<span class="sp"></span><span>Arrows set direction · Minus skips · X trashes · Space shows differences</span><button class="b" data-a="cancel">Close <kbd>esc</kbd></button><button class="b ${c.d?'rm':'go'}" data-a="run" ${c.n?'':'disabled'}>Sync ${c.n} item${c.n===1?'':'s'} <kbd>↩</kbd></button>`}
   else if(S.mode==='cleanup'&&!J){const c=S.cl,on=c.rows.filter(r=>r.on),b=on.reduce((t,r)=>t+bytes(r.s),0);
     html=c.ask?`${ico('trash')}<b>Permanently delete ${c.trashN} items</b><span>This can't be undone</span><span class="sp"></span><button class="b" data-a="clno">Cancel <kbd>esc</kbd></button><button class="b rm" data-a="clempty">Delete Forever <kbd>D</kbd></button>`
-      :`${ico('pie')}<b>${on.length?`${on.length} chosen`:'Nothing chosen'}</b>${on.length?`<span class="t-rm">${ico('trash')} ${fmt(b)} to Trash</span>`:''}<span class="sp"></span><span>Space chooses · G shows it in the panel · E empties the Trash</span><button class="b" data-a="cancel">Close <kbd>esc</kbd></button><button class="b rm" data-a="run" ${on.length?'':'disabled'}>Trash ${on.length} item${on.length===1?'':'s'} <kbd>↩</kbd></button>`}
+      :`${ico('pie')}<b>${on.length?`${on.length} chosen`:'Nothing chosen'}</b>${on.length?`<span class="t-rm">${ico('trash')} ${fmt(b)} to Trash</span>`:''}<span class="sp"></span><span>Space chooses · ⇧Space the group · ⌘A all · ⇧⌘A none · G shows it in the panel</span><button class="b" data-a="cancel">Close <kbd>esc</kbd></button><button class="b rm" data-a="run" ${on.length?'':'disabled'}>Trash ${on.length} item${on.length===1?'':'s'} <kbd>↩</kbd></button>`}
   else if(J){const [,ing,,c]=VERB[J.op.kind];
     html=`${ico(ICON[J.op.kind])}<b>${ing} ${J.done+1} of ${J.total}</b><span>${h(J.left[0]?full(J.left[0].i):'')}</span><div class="prog ${c}"><i style="width:${J.pct}%"></i></div><span>${Math.round(J.pct)}% · ${Math.ceil(J.secs)} s left</span><button class="b" data-a="stop">Stop</button>`}
   else html=`<span><kbd>Tab</kbd> switches panel</span><span><kbd>Space</kbd> marks</span><span>Type to find</span><span><kbd>⌘K</kbd> shows every command</span><span class="sp">Sample files. Nothing on disk is touched.</span>`;
@@ -583,14 +583,19 @@ Largest|Library|~/Music|12.1 GB|`;
 const bytes=t=>{const [v,u]=t.split(' ');return v*{KB:1e3,MB:1e6,GB:1e9}[u]};
 const CLNOTE={'Your files':'Not chosen for you, because these may not come back',Largest:'The biggest items here, for you to judge'};
 function startCleanup(){if(S.mode!=='browse')return;S.view=false;S.msg=null;
-  S.cl={rows:CLDATA.split('\n').map(l=>{const [g,n,f,s,why]=l.split('|');return{g,n,f,s,why,on:g!=='Your files'&&g!=='Largest'}}),cur:0,top:0,trash:3.4e9,trashN:45,ask:false};S.mode='cleanup';render()}
-function clOpts(){const c=S.cl;$('clOpts').innerHTML=`<b>Free Up Space</b><span>Largest in ~</span><span class="sp"></span>${c.trashN?`<span>Trash holds ${fmt(c.trash)}</span><button class="b" data-a="empty">Empty Trash… <kbd>E</kbd></button>`:''}`}
+  S.cl={home:true,rows:CLDATA.split('\n').map(l=>{const [g,n,f,s,why]=l.split('|');return{g,n,f,s,why,on:g!=='Your files'&&g!=='Largest'}}),cur:0,top:0,trash:3.4e9,trashN:45,ask:false};S.mode='cleanup';render()}
+function clOpts(){const c=S.cl;$('clOpts').innerHTML=`<b>Free Up Space</b><span>Suggestions come from your home folder.</span><span>Largest in</span><span class="seg" role="radiogroup" aria-label="Largest in">${[[true,'Home','1'],[false,'projects','2']].map(([v,l,k])=>`<button role="radio" aria-checked="${c.home===v}" class="${c.home===v?'on':''}" data-a="clhome" data-v="${v}">${l}<kbd>${k}</kbd></button>`).join('')}</span><span class="sp"></span>${c.trashN?`<span>Trash holds ${fmt(c.trash)}</span><button class="b" data-a="empty">Empty Trash… <kbd>E</kbd></button>`:''}`}
 function clLines(){const c=S.cl,out=[];c.rows.forEach((r,i)=>{if(!i||c.rows[i-1].g!==r.g)out.push({g:r.g});out.push({r,i})});return out}
 function clLists(){const c=S.cl,L=$('clL'),lines=clLines(),n=Math.max(1,Math.floor(L.clientHeight/20)),at=lines.findIndex(x=>x.i===c.cur);c.top=Math.max(0,Math.min(c.top,at-1),at-n+1);
-  L.innerHTML=lines.slice(c.top,c.top+n).map(x=>x.g?`<div class="r dir cl-h" role="heading" aria-level="3"><span></span><div class="name"><span>${h(x.g)}</span><small>${CLNOTE[x.g]||'Made again when needed'}</small></div></div>`
+  lines.forEach(x=>{if(!x.g)return;const g=c.rows.filter(r=>r.g===x.g),on=g.filter(r=>r.on).length;x.mk=on===g.length?`<i class="m rm">${ico('trash',10)}</i>`:on?`<i class="m ring">${ico('dash',8)}</i>`:'<i class="m ring"></i>';x.t=x.g==='Largest'?`Largest in ${c.home?'Home':'projects'}`:x.g;x.n=`${on} of ${g.length} chosen`});
+  L.innerHTML=lines.slice(c.top,c.top+n).map(x=>x.g?`<div class="r dir cl-h" role="button" aria-label="${x.t}, ${x.n}" data-a="clgroup" data-v="${h(x.g)}"><span class="lane">${x.mk}</span><div class="name"><span>${h(x.t)}</span><small>${CLNOTE[x.g]||'Made again when needed'}</small></div></div>`
     :`<div class="r${x.i===c.cur?' cur':''}${x.r.on?' cl-on':''}" data-a="clrow" data-v="${x.i}" aria-label="${h(x.r.n)}, ${x.r.s}${x.r.why?', '+h(x.r.why):''}, ${x.r.on?'goes to Trash':'kept'}"><span class="lane" data-a="cllane" data-v="${x.i}">${x.r.on?`<i class="m rm" title="Goes to Trash">${ico('trash',10)}</i>`:'<i class="m ring" title="Kept"></i>'}</span><div class="name">${ico(/\.(dmg|utm)$/.test(x.r.n)?'file':'folder')}<span>${h(x.r.n)}</span></div><span>${h(x.r.f)}</span><span>${h(x.r.why)}</span><span>${x.r.s}</span></div>`).join('');
   clOpts();bar()}
 function clToggle(i){const r=S.cl.rows[i];if(r){r.on=!r.on;clLists()}}
+function clGroup(g){const rows=S.cl.rows.filter(r=>r.g===g),all=rows.every(r=>r.on);rows.forEach(r=>r.on=!all);clLists()}
+function clAll(on){S.cl.rows.forEach(r=>r.on=on==='invert'?!r.on:on);clLists()}
+// Sample: in projects the largest list is the one folder there, and anything chosen in the old list is dropped.
+function clHome(home){const c=S.cl;if(c.home===home)return;c.home=home;c.rows=c.rows.filter(r=>r.g!=='Largest').concat(home?CLDATA.split('\n').filter(l=>l.startsWith('Largest')).map(l=>{const [g,n,f,s,why]=l.split('|');return{g,n,f,s,why,on:false}}):[{g:'Largest',n:'atlas',f:'~/projects',s:'3.36 GB',why:'',on:false}]);c.cur=Math.min(c.cur,c.rows.length-1);clLists()}
 function clAsk(){if(S.cl.trashN&&!S.job){S.cl.ask=true;bar()}}
 function clEmpty(){const c=S.cl,n=c.trashN;c.ask=false;c.trash=0;c.trashN=0;clLists();say(`${ico('check')} Deleted ${n} items.`)}
 function runCleanup(){const c=S.cl,list=c.rows.filter(r=>r.on);if(!list.length||S.job)return;
@@ -620,7 +625,7 @@ function find(){const t=A(),q=S.qs,hit=sortItems(shown(t).map(i=>({i})),t.sort).
 const ACT={back:d=>{S.active=+d.p;step('hist','fwd','No earlier folder.')},forward:d=>{S.active=+d.p;step('fwd','hist','No later folder.')},ibrun:()=>ibRun(),ibcancel:()=>ibCancel(),menurun:d=>menuRun(+d.v),palette:()=>palette(true),view:viewer,edit,copy:()=>begin('copy'),move:()=>begin('move'),new:newFolder,trash:()=>begin('trash'),compress:()=>begin('compress'),extract:()=>begin('extract'),rename:startRename,compare:startCompare,cancel:()=>closeMode(),closeview:closeView,stop,
   fmt:d=>{S.op.items[0].e=d.v;render()},
   run:()=>S.mode==='rename'?applyRename():S.mode==='compare'?runSync():S.mode==='cleanup'?runCleanup():run(),
-  clrow:d=>{S.cl.cur=+d.v;clLists()},cllane:d=>{S.cl.cur=+d.v;clToggle(+d.v)},empty:clAsk,clno:()=>{S.cl.ask=false;bar()},clempty:clEmpty,
+  clrow:d=>{S.cl.cur=+d.v;clLists()},cllane:d=>{S.cl.cur=+d.v;clToggle(+d.v)},empty:clAsk,clno:()=>{S.cl.ask=false;bar()},clempty:clEmpty,clgroup:d=>clGroup(d.v),clhome:d=>clHome(d.v==='true'),
   conf:d=>{S.op.conf=d.v;render()},tab:d=>{S.panels[d.p].tab=+d.v;S.active=+d.p;render()},by:d=>{S.cp.by=d.v;cpAuto(S.cp);cpOpts();cpLists()},only:d=>cpOnly(d.v==='true'),
   sort:d=>{S.active=+d.p;sortBy(d.v)},palrun:d=>palRun(+d.v),cprow:d=>{S.cp.cur=+d.v;cpLists()},
   ibwhere:d=>ibWhere(d.v),
@@ -657,9 +662,10 @@ addEventListener('keydown',e=>{
   if(S.mode==='op'){if(k==='Escape')closeMode();else if(k==='Enter'){stop();run()}else if(!c&&S.op.kind==='compress'){if(lk==='z'||lk==='t'){S.op.items[0].e=lk==='z'?'zip':'tar.gz';render()}else if(lk==='n'){stop();$('arcName').focus();$('arcName').select()}}else if(!c&&'rsk'.includes(lk)&&S.op.kind!=='trash'){S.op.conf={r:'replace',s:'skip',k:'both'}[lk];render()}return}
   if(S.mode==='cleanup'){const cl=S.cl;
     if(cl.ask){if(k==='Escape'){stop();cl.ask=false;bar()}else if(lk==='d'){stop();clEmpty()}return}
+    if(c&&lk==='a'){stop();return clAll(!sh)}
     const step={ArrowDown:1,ArrowUp:-1,PageDown:20,PageUp:-20}[k];
     if(k==='Escape'&&!S.job)closeMode();else if(k==='Enter'){stop();runCleanup()}else if(step){stop();cl.cur=Math.max(0,Math.min(cl.rows.length-1,cl.cur+step));clLists()}
-    else if(k===' '){stop();clToggle(cl.cur)}else if(lk==='e')clAsk();else if(lk==='g'&&cl.rows[cl.cur]){const r=cl.rows[cl.cur];closeMode();say(`Would open ${h(r.f)} with the cursor on ${h(r.n)}.`)}
+    else if(k===' '){stop();sh?clGroup(cl.rows[cl.cur].g):clToggle(cl.cur)}else if(k==='*')clAll('invert');else if(k==='1'||k==='2')clHome(k==='1');else if(lk==='e')clAsk();else if(lk==='g'&&cl.rows[cl.cur]){const r=cl.rows[cl.cur];closeMode();say(`Would open ${h(r.f)} with the cursor on ${h(r.n)}.`)}
     return}
   if(inField&&k!=='Escape'&&S.mode==='compare'&&k!=='Enter')return;
   if(S.mode==='compare'){const cp=S.cp;

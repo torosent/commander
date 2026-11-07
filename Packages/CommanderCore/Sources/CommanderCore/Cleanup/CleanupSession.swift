@@ -5,8 +5,14 @@ import Observation
 @MainActor
 @Observable
 public final class CleanupSession {
-    /// Where the largest items are looked for.
-    public let folder: URL
+    /// Where suggestions come from, and the default place to look for the largest items.
+    public let home: URL
+    /// The active panel's folder, the other place the largest items can be looked for.
+    public let here: URL
+    /// Suggestions always cover the home folder, so this only moves the largest list.
+    public var isLargestInHome = true {
+        didSet { if isLargestInHome != oldValue { measure() } }
+    }
     public private(set) var suggestions: [CleanupItem] = []
     /// The biggest things in `folder` that no suggestion already covers.
     public private(set) var largest: [CleanupItem] = []
@@ -18,15 +24,22 @@ public final class CleanupSession {
     public private(set) var chosen: Set<URL> = []
     public var cursor = 0
 
-    @ObservationIgnored private let home: URL
     @ObservationIgnored private var control = JobControl()
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var measureControl = JobControl()
+    @ObservationIgnored private var measureTask: Task<Void, Never>?
 
-    init(folder: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        self.folder = folder
+    init(here: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.here = here
         self.home = home
         scan(measuring: true)
     }
+
+    /// Where the largest items are looked for.
+    public var folder: URL { isLargestInHome ? home : here }
+
+    /// Whether there's a choice of where to look, which there isn't when the panel shows the home folder.
+    public var hasScopeChoice: Bool { FileNames.realPath(here) != FileNames.realPath(home) }
 
     public var rows: [CleanupItem] { suggestions + largest }
 
@@ -54,17 +67,38 @@ public final class CleanupSession {
         if !chosen.insert(url).inserted { chosen.remove(url) }
     }
 
+    public func chooseAll() {
+        chosen = Set(rows.map(\.url))
+    }
+
+    public func chooseNone() {
+        chosen = []
+    }
+
+    public func invertChoice() {
+        chosen = Set(rows.map(\.url)).subtracting(chosen)
+    }
+
+    /// Chooses all of a group, the cursor's by default, or none of it when it's all chosen already.
+    public func toggleGroup(_ group: String? = nil) {
+        guard let group = group ?? (rows.indices.contains(cursor) ? rows[cursor].group : nil) else { return }
+        let urls = rows.filter { $0.group == group }.map(\.url)
+        if urls.allSatisfy(chosen.contains) { chosen.subtract(urls) } else { chosen.formUnion(urls) }
+    }
+
     public func moveCursor(by delta: Int) {
         cursor = min(max(cursor + delta, 0), max(rows.count - 1, 0))
     }
 
     func stop() {
         control.cancel()
+        measureControl.cancel()
     }
 
     /// Waits for the scan. Used by tests.
     public func finished() async {
         await task?.value
+        await measureTask?.value
     }
 
     /// Looks again after a job, keeping what was chosen if it's still there.
@@ -79,8 +113,7 @@ public final class CleanupSession {
         let control = JobControl()
         self.control = control
         isScanning = true
-        isMeasuring = measuring
-        let (folder, home) = (folder, home)
+        let home = home
         let isFirst = suggestions.isEmpty && largest.isEmpty
         task = Task {
             let scanner = CleanupScanner(home: home, control: control)
@@ -96,18 +129,35 @@ public final class CleanupSession {
             isScanning = false
             dropCovered()
             moveCursor(by: 0)
-            guard measuring else { return }
+            // After the suggestions rather than alongside, so the quick part isn't slowed by the long walk.
+            if measuring, measureTask == nil { measure() }
+        }
+    }
+
+    /// Walks `folder` for the largest items, replacing any walk already under way.
+    private func measure() {
+        measureControl.cancel()
+        let control = JobControl()
+        measureControl = control
+        largest = []
+        isMeasuring = true
+        scanned = 0
+        moveCursor(by: 0)
+        let (folder, home) = (folder, home)
+        measureTask = Task {
             let watching = Task {
                 while !Task.isCancelled {
                     scanned = control.snapshot.items
                     try? await Task.sleep(for: .milliseconds(100))
                 }
             }
-            let big = await Task.detached(priority: .utility) { scanner.largest(in: folder) }.value
+            let big = await Task.detached(priority: .utility) { CleanupScanner(home: home, control: control).largest(in: folder) }.value
             watching.cancel()
-            guard control === self.control else { return }
+            guard control === measureControl else { return }
             largest = big
             dropCovered()
+            // What was chosen in the last list isn't on screen any more, so it mustn't be trashed.
+            chosen.formIntersection(rows.map(\.url))
             isMeasuring = false
         }
     }
