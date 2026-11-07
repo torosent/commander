@@ -14,6 +14,8 @@ struct ContentView: View {
                 MultiRenameView(workspace: workspace, session: session)
             } else if let session = workspace.compareSession {
                 CompareView(workspace: workspace, session: session)
+            } else if let session = workspace.cleanupSession {
+                CleanupView(workspace: workspace, session: session)
             } else {
                 HStack(spacing: 0) {
                     side(0)
@@ -124,6 +126,8 @@ private struct StatusBar: View {
                 CompressBar(workspace: workspace, pending: pending, draft: draft)
             } else if let pending = workspace.pending {
                 OperationBar(workspace: workspace, pending: pending)
+            } else if let session = workspace.cleanupSession, workspace.jobs.current == nil {
+                CleanupBar(workspace: workspace, session: session)
             } else if workspace.isGoingToPath {
                 GoToBar(workspace: workspace)
             } else if let bar = workspace.patternBar {

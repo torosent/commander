@@ -78,6 +78,7 @@ extension Workspace {
             AppCommand("Compress to Other Panel", "⌘⇧P", "archivebox", enabled: chosen) { [self] in beginCompress() },
             AppCommand("Extract to Other Panel", "⌘⇧U", "archivebox.fill", enabled: chosen) { [self] in beginExtract() },
             AppCommand("Compare and Sync", "⌘⇧D", "rectangle.split.2x1") { [self] in beginCompare() },
+            AppCommand("Free Up Space", "⌘⇧K", "chart.pie", enabled: idle) { [self] in beginCleanup() },
             AppCommand("Find Files", "⌘F", "magnifyingglass", enabled: idle) { [self] in beginFind() },
             AppCommand("Stop Search", "Esc", "stop", enabled: find?.isSearching == true) { [self] in find?.stop() },
             AppCommand("Move Here", "⌥⌘V", "arrow.down.doc", enabled: idle) { [self] in paste(desktop.pastedFiles(), move: true) },
