@@ -29,7 +29,8 @@ kbd{font:inherit;color:var(--dim)}
 #stage{min-height:0}
 .view{display:none;height:100%;min-height:0}.view.on{display:grid;grid-template-columns:minmax(0,1fr)}
 #v-browse{grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr)}
-#v-rename.on,#v-compare.on{grid-template-rows:44px minmax(0,1fr)}
+#v-rename.on,#v-compare.on,#v-cleanup.on{grid-template-rows:44px minmax(0,1fr)}
+.p.plain.clean{grid-template-rows:minmax(0,1fr)}.clean .r{grid-template-columns:28px minmax(0,1fr) 230px minmax(0,300px) 84px;padding:0 8px 0 0}.clean .r>span:nth-child(3),.clean .r>span:nth-child(4){color:var(--dim);overflow:hidden;text-overflow:ellipsis;text-align:left;padding-right:12px}.clean .r>span:last-child{text-align:right}.clean .lane{display:grid;place-items:center;height:20px}.cl-h .name small{margin-left:8px;color:var(--dim);font-weight:400}.r.cl-on{background:var(--rm-bg)}.m.ring{width:14px;height:14px;background:none;box-shadow:inset 0 0 0 1px var(--dim)}
 .split{display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr);min-height:0}
 .p{display:grid;grid-template-rows:28px 28px 22px minmax(0,1fr) 24px;min-height:0;background:var(--deck)}
 .p.plain{grid-template-rows:28px 22px minmax(0,1fr)}
@@ -131,6 +132,7 @@ input[type=checkbox]{accent-color:var(--cur)}
 <symbol id="unpack" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.500" d="M2 3h12v3H2zM3 6v7.500h10V6M8 12V8M6 9.800L8 7.800l2 2"/></symbol>
 <symbol id="chev" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.700" d="M10 3L5 8l5 5"/></symbol>
 <symbol id="term" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.500" d="M1.800 2.800h12.400v10.400H1.800zM4.500 6l2 2-2 2M8.500 10.500h3"/></symbol>
+<symbol id="pie" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.500" d="M7 3a5.500 5.500 0 1 0 5.500 5.500H7zM9.500 1.500v4.500H14A4.500 4.500 0 0 0 9.500 1.500z"/></symbol>
 <symbol id="close" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.600" d="M4 4l8 8M12 4l-8 8"/></symbol>
 </defs></svg>
 
@@ -149,6 +151,7 @@ input[type=checkbox]{accent-color:var(--cur)}
 <div class="split"><div class="p plain act"><div class="title"><b>docs</b><span>~/projects/atlas</span></div><div class="r hd"><span>Name</span><span></span><span>Size</span><span>Modified</span></div><div class="list" id="cpL"></div></div>
 <div class="lanes" id="cpM"></div>
 <div class="p plain act"><div class="title"><b>docs</b><span>Archive T7 / backups / atlas</span></div><div class="r hd"><span>Name</span><span></span><span>Size</span><span>Modified</span></div><div class="list" id="cpR"></div></div></div></section>
+<section id="v-cleanup" class="view" aria-label="Free up space"><div class="opts" id="clOpts"></div><div class="p plain act clean"><div class="list" id="clL"></div></div></section>
 </main>
 
 <div id="bar" role="status" aria-live="polite"></div>
@@ -404,14 +407,17 @@ function bar(){
     html+=`<span class="sp"></span><button class="b" data-a="cancel">Cancel <kbd>esc</kbd></button><button class="b pl" data-a="run" ${errs||!ch?'disabled':''}>${errs?'Rename':`Rename ${ch} file${ch===1?'':'s'}`} <kbd>↩</kbd></button>`}
   else if(S.mode==='compare'&&!J){const c=cpStats();
     html=`${ico('compare')}<b>${c.n?`${c.r} to Archive T7 · ${c.l} to dist`:'Nothing to sync'}</b>${c.d?`<span class="t-rm">${c.d} to Trash</span>`:''}${c.n?`<span>${fmt(c.b)} · ${c.s} skipped</span>`:''}<span class="sp"></span><span>Arrows set direction · Minus skips · X trashes · Space shows differences</span><button class="b" data-a="cancel">Close <kbd>esc</kbd></button><button class="b ${c.d?'rm':'go'}" data-a="run" ${c.n?'':'disabled'}>Sync ${c.n} item${c.n===1?'':'s'} <kbd>↩</kbd></button>`}
+  else if(S.mode==='cleanup'&&!J){const c=S.cl,on=c.rows.filter(r=>r.on),b=on.reduce((t,r)=>t+bytes(r.s),0);
+    html=c.ask?`${ico('trash')}<b>Permanently delete ${c.trashN} items</b><span>This can't be undone</span><span class="sp"></span><button class="b" data-a="clno">Cancel <kbd>esc</kbd></button><button class="b rm" data-a="clempty">Delete Forever <kbd>D</kbd></button>`
+      :`${ico('pie')}<b>${on.length?`${on.length} chosen`:'Nothing chosen'}</b>${on.length?`<span class="t-rm">${ico('trash')} ${fmt(b)} to Trash</span>`:''}<span class="sp"></span><span>Space chooses · G shows it in the panel · E empties the Trash</span><button class="b" data-a="cancel">Close <kbd>esc</kbd></button><button class="b rm" data-a="run" ${on.length?'':'disabled'}>Trash ${on.length} item${on.length===1?'':'s'} <kbd>↩</kbd></button>`}
   else if(J){const [,ing,,c]=VERB[J.op.kind];
     html=`${ico(ICON[J.op.kind])}<b>${ing} ${J.done+1} of ${J.total}</b><span>${h(J.left[0]?full(J.left[0].i):'')}</span><div class="prog ${c}"><i style="width:${J.pct}%"></i></div><span>${Math.round(J.pct)}% · ${Math.ceil(J.secs)} s left</span><button class="b" data-a="stop">Stop</button>`}
   else html=`<span><kbd>Tab</kbd> switches panel</span><span><kbd>Space</kbd> marks</span><span>Type to find</span><span><kbd>⌘K</kbd> shows every command</span><span class="sp">Sample files. Nothing on disk is touched.</span>`;
   b.innerHTML=html}
 
 function render(){
-  for(const v of ['browse','rename','compare']) $('v-'+v).classList.toggle('on',(S.mode==='op'?'browse':S.mode)===v);
-  if(S.mode==='rename') rnLists(); else if(S.mode==='compare') cpLists(); else {panel(0);panel(1);gutter()}
+  for(const v of ['browse','rename','compare','cleanup']) $('v-'+v).classList.toggle('on',(S.mode==='op'?'browse':S.mode)===v);
+  if(S.mode==='rename') rnLists(); else if(S.mode==='compare') cpLists(); else if(S.mode==='cleanup') clLists(); else {panel(0);panel(1);gutter()}
   bar(); if(S.op) S.op.fresh=false}
 
 function move(d,sh){const t=A(),rows=rowsOf(S.active).filter(real),i=Math.max(0,rows.findIndex(r=>r.i===(t.cur||UP)));if(sh)return extendTo(i+d);t.range=null;t.cur=rows[Math.max(0,Math.min(rows.length-1,i+d))].i;render()}
@@ -557,7 +563,40 @@ function cpOnly(on){S.cp.only=on;S.cp.cur=1;cpOpts();cpLists()}
 function runSync(){const c=S.cp,list=c.rows.filter(r=>!r.dir&&'rlx'.includes(r.act||'='));if(!list.length)return;
   startJob({kind:'sync',from:9},list.map(r=>({i:r.l&&r.act!=='l'?r.l:r.r||r.l,row:r})),x=>{const r=x.row;if(r.act==='r')r.r=r.l;else if(r.act==='l')r.l=r.r;else{r.l=r.r=null}r.act='=';r.diff=false;if(!r.l)c.rows.splice(c.rows.indexOf(r),1)})}
 
-const CMDS=[['View beside','F3 or ⌘Y','eye',()=>viewer()],['Edit','F4 or ⌘E','edit',()=>edit()],['Copy to other panel','F5 or ⌘⇧C','copy',()=>begin('copy')],['Move to other panel','F6 or ⌘⇧M','move',()=>begin('move')],['New folder','F7 or ⌘⇧N','plus',()=>newFolder()],['Move to Trash','F8 or ⌘⌫','trash',()=>begin('trash')],['Multi-rename','⌘⇧R','rename',()=>startRename()],['Undo rename','⌘Z','rename',()=>undo()],['Rename this file','⇧F6 or ⌥⌘R','rename',()=>startIR()],['Show actions for this file','⇧F10 or ⌥⌘M','file',()=>cursorMenu()],['Find files','⌘F','search',()=>startFind()],['Mark by pattern','+','check',()=>markBy('+')],['Unmark by pattern','-','check',()=>markBy('-')],['Invert marks','*','check',()=>invert()],['Back','⌘[','up',()=>step('hist','fwd','No earlier folder.')],['Forward','⌘]','up',()=>step('fwd','hist','No later folder.')],['Go to path','⌘⇧G','folder',()=>ibOpen('go')],['Open Terminal here','⌘⇧T','term',()=>terminal()],['Copy path','⌥⌘C','copy',()=>copyPath()],['Compare and sync','⌘⇧D','compare',()=>startCompare()],['Compress to other panel','⌘⇧P','archive',()=>begin('compress')],['Extract to other panel','⌘⇧U','unpack',()=>begin('extract')],['Show or hide hidden files','⌘⇧.','eye',()=>toggleHidden()],['Mark all','⌘A','check',()=>markAll()],['Move tab to other panel','⌥⌘T','move',()=>{const P=S.panels[S.active],o=1-S.active;moveTab(S.active,P.tab,o,S.panels[o].tab+1)}],['Next tab','⌘⇧]','folder',()=>nextTab(1)],['Previous tab','⌘⇧[','folder',()=>nextTab(-1)],['Sort by name','⌃⌘1','up',()=>sortBy('n')],['Sort by extension','⌃⌘2','up',()=>sortBy('e')],['Sort by size','⌃⌘3','up',()=>sortBy('s')],['Sort by modified','⌃⌘4','up',()=>sortBy('d')],['Go to command line','⌘L','search',()=>$('cl').focus()],['Switch light or dark','⌘⇧L','eye',()=>theme()]];
+// Free up space. Sample sizes and paths: nothing on disk is measured or touched.
+const CLDATA=`Caches|Atlas-bxkqcz|~/Library/Developer/Xcode/DerivedData|6.40 GB|Xcode build products. Xcode builds them again.
+Caches|Homebrew|~/Library/Caches|4.21 GB|App cache. Apps make it again as needed.
+Caches|go-build|~/Library/Caches|2.84 GB|App cache. Apps make it again as needed.
+Caches|pip|~/Library/Caches|1.12 GB|App cache. Apps make it again as needed.
+Caches|electron|~/Library/Caches|612 MB|App cache. Apps make it again as needed.
+Project builds|node_modules|~/projects/atlas|1.86 GB|Packages. npm install gets them again.
+Project builds|.venv|~/projects/tools|730 MB|Python environment. Make it again from the project's requirements.
+Project builds|.next|~/projects/atlas-web|420 MB|Next.js build. It builds again.
+Old versions|17.5 (21F79)|~/Library/Developer/Xcode/iOS DeviceSupport|4.10 GB|Debug symbols for an older OS. Xcode copies them again from the device.
+Old versions|1.0.2|~/.copilot/pkg/darwin-arm64|210 MB|An older version. The newest is kept.
+Your files|Docker.dmg|~/Downloads|1.21 GB|Installer. Download it again if you need it.
+Your files|2025-08-14|~/Library/Developer/Xcode/Archives|940 MB|Archived app build. A release can't be built again exactly.
+Your files|dist|~/projects/atlas-web|64.0 MB|Build output. Check it isn't the only copy.
+Largest|2024|~/Movies/Trips|38.2 GB|
+Largest|Ubuntu.utm|~/Virtual Machines|24.6 GB|
+Largest|Library|~/Music|12.1 GB|`;
+const bytes=t=>{const [v,u]=t.split(' ');return v*{KB:1e3,MB:1e6,GB:1e9}[u]};
+const CLNOTE={'Your files':'Not chosen for you, because these may not come back',Largest:'The biggest items here, for you to judge'};
+function startCleanup(){if(S.mode!=='browse')return;S.view=false;S.msg=null;
+  S.cl={rows:CLDATA.split('\n').map(l=>{const [g,n,f,s,why]=l.split('|');return{g,n,f,s,why,on:g!=='Your files'&&g!=='Largest'}}),cur:0,top:0,trash:3.4e9,trashN:45,ask:false};S.mode='cleanup';render()}
+function clOpts(){const c=S.cl;$('clOpts').innerHTML=`<b>Free Up Space</b><span>Largest in ~</span><span class="sp"></span>${c.trashN?`<span>Trash holds ${fmt(c.trash)}</span><button class="b" data-a="empty">Empty Trash… <kbd>E</kbd></button>`:''}`}
+function clLines(){const c=S.cl,out=[];c.rows.forEach((r,i)=>{if(!i||c.rows[i-1].g!==r.g)out.push({g:r.g});out.push({r,i})});return out}
+function clLists(){const c=S.cl,L=$('clL'),lines=clLines(),n=Math.max(1,Math.floor(L.clientHeight/20)),at=lines.findIndex(x=>x.i===c.cur);c.top=Math.max(0,Math.min(c.top,at-1),at-n+1);
+  L.innerHTML=lines.slice(c.top,c.top+n).map(x=>x.g?`<div class="r dir cl-h" role="heading" aria-level="3"><span></span><div class="name"><span>${h(x.g)}</span><small>${CLNOTE[x.g]||'Made again when needed'}</small></div></div>`
+    :`<div class="r${x.i===c.cur?' cur':''}${x.r.on?' cl-on':''}" data-a="clrow" data-v="${x.i}" aria-label="${h(x.r.n)}, ${x.r.s}${x.r.why?', '+h(x.r.why):''}, ${x.r.on?'goes to Trash':'kept'}"><span class="lane" data-a="cllane" data-v="${x.i}">${x.r.on?`<i class="m rm" title="Goes to Trash">${ico('trash',10)}</i>`:'<i class="m ring" title="Kept"></i>'}</span><div class="name">${ico(/\.(dmg|utm)$/.test(x.r.n)?'file':'folder')}<span>${h(x.r.n)}</span></div><span>${h(x.r.f)}</span><span>${h(x.r.why)}</span><span>${x.r.s}</span></div>`).join('');
+  clOpts();bar()}
+function clToggle(i){const r=S.cl.rows[i];if(r){r.on=!r.on;clLists()}}
+function clAsk(){if(S.cl.trashN&&!S.job){S.cl.ask=true;bar()}}
+function clEmpty(){const c=S.cl,n=c.trashN;c.ask=false;c.trash=0;c.trashN=0;clLists();say(`${ico('check')} Deleted ${n} items.`)}
+function runCleanup(){const c=S.cl,list=c.rows.filter(r=>r.on);if(!list.length||S.job)return;
+  startJob({kind:'trash',from:9},list.map(r=>({i:{n:r.n,b:bytes(r.s)},row:r})),x=>{c.rows.splice(c.rows.indexOf(x.row),1);c.trash+=x.i.b;c.trashN++;c.cur=Math.max(0,Math.min(c.cur,c.rows.length-1))})}
+
+const CMDS=[['View beside','F3 or ⌘Y','eye',()=>viewer()],['Edit','F4 or ⌘E','edit',()=>edit()],['Copy to other panel','F5 or ⌘⇧C','copy',()=>begin('copy')],['Move to other panel','F6 or ⌘⇧M','move',()=>begin('move')],['New folder','F7 or ⌘⇧N','plus',()=>newFolder()],['Move to Trash','F8 or ⌘⌫','trash',()=>begin('trash')],['Multi-rename','⌘⇧R','rename',()=>startRename()],['Undo rename','⌘Z','rename',()=>undo()],['Rename this file','⇧F6 or ⌥⌘R','rename',()=>startIR()],['Show actions for this file','⇧F10 or ⌥⌘M','file',()=>cursorMenu()],['Find files','⌘F','search',()=>startFind()],['Mark by pattern','+','check',()=>markBy('+')],['Unmark by pattern','-','check',()=>markBy('-')],['Invert marks','*','check',()=>invert()],['Back','⌘[','up',()=>step('hist','fwd','No earlier folder.')],['Forward','⌘]','up',()=>step('fwd','hist','No later folder.')],['Go to path','⌘⇧G','folder',()=>ibOpen('go')],['Open Terminal here','⌘⇧T','term',()=>terminal()],['Copy path','⌥⌘C','copy',()=>copyPath()],['Compare and sync','⌘⇧D','compare',()=>startCompare()],['Free up space','⌘⇧K','pie',()=>startCleanup()],['Compress to other panel','⌘⇧P','archive',()=>begin('compress')],['Extract to other panel','⌘⇧U','unpack',()=>begin('extract')],['Show or hide hidden files','⌘⇧.','eye',()=>toggleHidden()],['Mark all','⌘A','check',()=>markAll()],['Move tab to other panel','⌥⌘T','move',()=>{const P=S.panels[S.active],o=1-S.active;moveTab(S.active,P.tab,o,S.panels[o].tab+1)}],['Next tab','⌘⇧]','folder',()=>nextTab(1)],['Previous tab','⌘⇧[','folder',()=>nextTab(-1)],['Sort by name','⌃⌘1','up',()=>sortBy('n')],['Sort by extension','⌃⌘2','up',()=>sortBy('e')],['Sort by size','⌃⌘3','up',()=>sortBy('s')],['Sort by modified','⌃⌘4','up',()=>sortBy('d')],['Go to command line','⌘L','search',()=>$('cl').focus()],['Switch light or dark','⌘⇧L','eye',()=>theme()]];
 function cpDiff(on){const r=cpVis()[S.cp.cur];if(on&&(!r||r.dir||!r.l||!r.r))return;S.cp.diff=on;$('diff').classList.toggle('on',on);if(on)$('diffBody').textContent=`${full(r.l)}\n\n  ## Fixed            │  ## Fixed\n  - Update feed      │  - Sync on network\n                     │  - Update feed\n\nSample lines. Changes stay neutral, because nothing is copied or removed here.`}
 function palette(on){S.pal=on?{q:'',i:0}:null;$('pal').classList.toggle('on',on);if(on){$('palIn').value='';palList();$('palIn').focus()}}
 const palHits=()=>CMDS.filter(c=>(S.mode==='browse'&&!S.ib||c[0].startsWith('Switch'))&&c[0].toLowerCase().includes(S.pal.q));
@@ -580,7 +619,8 @@ function find(){const t=A(),q=S.qs,hit=sortItems(shown(t).map(i=>({i})),t.sort).
 
 const ACT={back:d=>{S.active=+d.p;step('hist','fwd','No earlier folder.')},forward:d=>{S.active=+d.p;step('fwd','hist','No later folder.')},ibrun:()=>ibRun(),ibcancel:()=>ibCancel(),menurun:d=>menuRun(+d.v),palette:()=>palette(true),view:viewer,edit,copy:()=>begin('copy'),move:()=>begin('move'),new:newFolder,trash:()=>begin('trash'),compress:()=>begin('compress'),extract:()=>begin('extract'),rename:startRename,compare:startCompare,cancel:()=>closeMode(),closeview:closeView,stop,
   fmt:d=>{S.op.items[0].e=d.v;render()},
-  run:()=>S.mode==='rename'?applyRename():S.mode==='compare'?runSync():run(),
+  run:()=>S.mode==='rename'?applyRename():S.mode==='compare'?runSync():S.mode==='cleanup'?runCleanup():run(),
+  clrow:d=>{S.cl.cur=+d.v;clLists()},cllane:d=>{S.cl.cur=+d.v;clToggle(+d.v)},empty:clAsk,clno:()=>{S.cl.ask=false;bar()},clempty:clEmpty,
   conf:d=>{S.op.conf=d.v;render()},tab:d=>{S.panels[d.p].tab=+d.v;S.active=+d.p;render()},by:d=>{S.cp.by=d.v;cpAuto(S.cp);cpOpts();cpLists()},only:d=>cpOnly(d.v==='true'),
   sort:d=>{S.active=+d.p;sortBy(d.v)},palrun:d=>palRun(+d.v),cprow:d=>{S.cp.cur=+d.v;cpLists()},
   ibwhere:d=>ibWhere(d.v),
@@ -601,7 +641,7 @@ addEventListener('resize',render);
 
 addEventListener('keydown',e=>{
   const k=e.key,c=e.metaKey,sh=e.shiftKey,lk=k.toLowerCase(),stop=()=>e.preventDefault(),inField=e.target.matches('input,select');
-  if(c&&lk==='k'){stop();return palette(!S.pal)}
+  if(c&&lk==='k'){stop();return sh?S.pal?null:startCleanup():palette(!S.pal)}
   if(c&&e.altKey&&S.mode==='browse'&&!S.ib&&(lk==='t'||k==='['||k===']')){stop();const P=S.panels[S.active],o=1-S.active;return lk==='t'?moveTab(S.active,P.tab,o,S.panels[o].tab+1):moveTab(S.active,P.tab,S.active,Math.max(P.tab+(k===']'?2:-1),0))}
   if(c&&S.ib?.kind==='find'&&'123'.includes(k)){stop();return ibWhere(['here','vol','all'][k-1])}
   if(c&&sh&&lk==='l'){stop();return theme()}
@@ -615,6 +655,12 @@ addEventListener('keydown',e=>{
   if(c&&lk==='l'){stop();return $('cl').focus()}
   if(S.mode==='rename'){if(k==='Escape'){stop();closeMode()}else if(k==='Enter'){stop();applyRename()}else if(k==='PageDown'||k==='PageUp'){stop();S.rn.top+=(k==='PageDown'?1:-1)*20;rnLists()}return}
   if(S.mode==='op'){if(k==='Escape')closeMode();else if(k==='Enter'){stop();run()}else if(!c&&S.op.kind==='compress'){if(lk==='z'||lk==='t'){S.op.items[0].e=lk==='z'?'zip':'tar.gz';render()}else if(lk==='n'){stop();$('arcName').focus();$('arcName').select()}}else if(!c&&'rsk'.includes(lk)&&S.op.kind!=='trash'){S.op.conf={r:'replace',s:'skip',k:'both'}[lk];render()}return}
+  if(S.mode==='cleanup'){const cl=S.cl;
+    if(cl.ask){if(k==='Escape'){stop();cl.ask=false;bar()}else if(lk==='d'){stop();clEmpty()}return}
+    const step={ArrowDown:1,ArrowUp:-1,PageDown:20,PageUp:-20}[k];
+    if(k==='Escape'&&!S.job)closeMode();else if(k==='Enter'){stop();runCleanup()}else if(step){stop();cl.cur=Math.max(0,Math.min(cl.rows.length-1,cl.cur+step));clLists()}
+    else if(k===' '){stop();clToggle(cl.cur)}else if(lk==='e')clAsk();else if(lk==='g'&&cl.rows[cl.cur]){const r=cl.rows[cl.cur];closeMode();say(`Would open ${h(r.f)} with the cursor on ${h(r.n)}.`)}
+    return}
   if(inField&&k!=='Escape'&&S.mode==='compare'&&k!=='Enter')return;
   if(S.mode==='compare'){const cp=S.cp;
     if(cp.diff){if(k==='Escape'||k===' '){stop();cpDiff(false)}return}

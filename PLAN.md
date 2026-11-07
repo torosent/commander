@@ -24,7 +24,7 @@ The working design is [design/commander.html](design/commander.html), a clickabl
 
 ## v1 scope
 
-**In:** dual panels, tabs, sorting, marking, mark by pattern, invert, quick search, hidden files, history, go to path, viewer, copy, move, Trash, inline rename, multi-rename, command palette, command line, Open Terminal here, copy path, right-click menu with Open With, compress, uncompress, archives as read-only folders, compare and sync, Find Files, real file icons, tabs that move between panes, settings, native menu bar.
+**In:** dual panels, tabs, sorting, marking, mark by pattern, invert, quick search, hidden files, history, go to path, viewer, copy, move, Trash, inline rename, multi-rename, command palette, command line, Open Terminal here, copy path, right-click menu with Open With, compress, uncompress, archives as read-only folders, compare and sync, Find Files, Free Up Space, real file icons, tabs that move between panes, settings, native menu bar.
 
 **Out of v1:**
 - FTP/SFTP
@@ -100,6 +100,8 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | In compare: set direction, skip, trash | ← →, -, X |
 | In compare: mode, differences, allow deletions | 1 2 3, D, A |
 | In compare: show line differences | Space |
+| Free Up Space | ⌘⇧K |
+| In Free Up Space: choose, trash the chosen, show in panel, empty the Trash | Space, Return, G, E then D |
 | Find Files | ⌘F |
 | In Find: this folder, this volume, all volumes | ⌘1 ⌘2 ⌘3 |
 | In results: stop the search, then close the tab | Esc |
@@ -396,11 +398,12 @@ Decided in M8.5:
 - [x] Keyboard focus check
 - [x] App icon
 - [x] Signing for this Mac
+- [x] Free Up Space: suggestions, largest items, Trash the chosen, then Empty Trash
 - [ ] Use it as the daily file manager for two weeks and fix what comes up
 
 **Exit:** Finder is no longer needed for daily file work.
 
-**Status:** three items need a person. The VoiceOver work is done in code, with every row, status message, compare row, diff line and palette choice now spoken, and the end of a search announced, but nobody has listened to it. Increase Contrast is measured and coded, but the system setting hasn't been switched on to see it. The two weeks of daily use haven't started. A signed Release build runs, and lists and sorts 100,000 files in 1.3 seconds against the 3-second target. 458 tests pass.
+**Status:** three items need a person, and Free Up Space hasn't been tried by hand. The VoiceOver work is done in code, with every row, status message, compare row, diff line and palette choice now spoken, and the end of a search announced, but nobody has listened to it. Increase Contrast is measured and coded, but the system setting hasn't been switched on to see it. The two weeks of daily use haven't started. A signed Release build runs, and lists and sorts 100,000 files in 1.3 seconds against the 3-second target. 458 tests pass.
 
 The keyboard focus check ran on that signed build with real keys: after Find, Go to Path, the mark bar, the palette, a compare refusal and the viewer, the arrow keys still moved the cursor, and Tab crossed panels and back. Focus after multi-rename and compress was checked in their own milestones.
 
@@ -417,6 +420,11 @@ Decided in M9:
 - The viewer keeps one Quick Look view for every file, because a new one showed black until its first page was ready.
 - A Shift range runs from where it began to the cursor, and pulling back unmarks only what it marked. A ⌘+click acts on mouse-up, because ⌘ held during a drag forces a move.
 - The README's demo and screenshots come from the prototype, so no real files appear in public. They're labelled as the prototype.
+- Free Up Space joined v1 late, by request. It takes the place of the panels like Compare, and the screen is its own Trash preview, so what runs is what's chosen. It reads the folders that `brew cleanup`, `go clean`, `pip cache purge` and `npm cache clean` empty rather than running those tools. Container images are left alone, because only their own tool knows which are in use.
+- Only what tools make again starts chosen: app caches outside `com.apple.*`, `~/.cache`, Xcode DerivedData, simulator caches, aerial wallpapers, Copilot logs, and old versions with the newest kept. Installers in Downloads, Xcode archives, and `dist` or `build` folders are listed but never chosen for you.
+- A build folder counts only beside the file that made it: `node_modules` beside `package.json`, `.venv` holding `pyvenv.cfg`, `.build` beside `Package.swift`, `target` beside `Cargo.toml`. Projects are looked for four levels into `~/projects`, `~/takehome` and `~/Developer`. Links are never suggested or followed.
+- Sizes are space on disk, so a sparse disk image counts what it really takes. The largest list skips a folder that's mostly one listed item, so each size shows once, and hides anything a suggestion already covers.
+- Empty Trash asks in the status bar like any permanent delete, D to confirm, and removes only what the Trash held when last looked at. It covers the home folder's Trash, not other volumes'.
 
 ## Open questions
 

@@ -24,6 +24,8 @@ public final class Workspace {
     public private(set) var renameSession: RenameSession?
     /// The compare screen, which also takes the place of the panels.
     public private(set) var compareSession: CompareSession?
+    /// The cleanup screen, which also takes the place of the panels.
+    public private(set) var cleanupSession: CleanupSession?
     /// The latest search. Its bar can close while the search runs on.
     public private(set) var find: FindSession?
     /// The two tabs about to be compared, while they're being chosen.
@@ -77,6 +79,7 @@ public final class Workspace {
     private func finished(_ report: JobReport) {
         for panel in panels { panel.refresh(following: report.renames) }
         if report.kind == .sync { compareSession?.reload(keepingSkips: true) }
+        if report.kind == .trash || report.kind == .delete { cleanupSession?.reload() }
         let isUndoable = !report.renames.isEmpty && !report.isUndo
         if isUndoable { registerUndo(of: report.renames) }
         if report.needsAttention {
@@ -95,7 +98,7 @@ public final class Workspace {
     public var isFindBarOpen: Bool { find?.isBarOpen == true }
 
     public var isTyping: Bool {
-        hasOpenField || isCommandLineFocused || isPaletteOpen || renameSession != nil || compareSession != nil
+        hasOpenField || isCommandLineFocused || isPaletteOpen || renameSession != nil || compareSession != nil || cleanupSession != nil
     }
 
     public var session: Session {
@@ -369,7 +372,7 @@ public final class Workspace {
 
     /// Compares the two tabs on show. With other tabs to choose from, it asks first, starting from those two.
     public func beginCompare() {
-        guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, !hasOpenField else { return }
+        guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, cleanupSession == nil, !hasOpenField else { return }
         let (left, right) = (panels[0].tab, panels[1].tab)
         let tabs = comparableTabs
         guard panels.contains(where: { $0.tabs.count > 1 }), tabs.count > 1 else {
@@ -452,11 +455,49 @@ public final class Workspace {
         jobs.add(session.preview, choice: .replace)
     }
 
+    // MARK: Cleanup
+
+    /// Suggests what can go, and finds the largest items in the active panel's folder.
+    public func beginCleanup() {
+        guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, cleanupSession == nil, !hasOpenField else { return }
+        if viewer != nil { closeViewer() }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        cleanupSession = CleanupSession(folder: active.isInsideArchive ? home : active.location, home: home)
+    }
+
+    public func closeCleanup() {
+        guard cleanupSession != nil else { return }
+        if pending != nil { cancelOperation() }
+        cleanupSession?.stop()
+        cleanupSession = nil
+        returnFocus()
+    }
+
+    /// Trashes what the cleanup screen has chosen. There's no other way in, so it can't skip its preview.
+    public func runCleanup() {
+        guard let session = cleanupSession, pending == nil, !session.chosenItems.isEmpty, jobs.current == nil else { return }
+        jobs.add(session.preview, choice: .replace)
+    }
+
+    /// Leaves the screen for the folder holding the cursor's item, with the cursor on it.
+    public func showCleanupItem() {
+        guard let session = cleanupSession, session.rows.indices.contains(session.cursor), pending == nil else { return }
+        let url = session.rows[session.cursor].url
+        closeCleanup()
+        active.navigate(to: url.deletingLastPathComponent(), cursor: url)
+    }
+
+    /// Asks before emptying, in the status bar, like any permanent delete.
+    public func emptyTrash() {
+        guard let session = cleanupSession, pending == nil, !session.trash.isEmpty, jobs.current == nil else { return }
+        pending = PendingOperation(preview: session.trashPreview, source: nil, destination: nil, choice: .replace)
+    }
+
     // MARK: Moving tabs
 
     /// A preview, a bar or a screen is tied to the panel it opened on, so tabs stay put while one is open.
     public var canMoveTabs: Bool {
-        pending == nil && planning == nil && renameSession == nil && compareSession == nil && !hasOpenField
+        pending == nil && planning == nil && renameSession == nil && compareSession == nil && cleanupSession == nil && !hasOpenField
     }
 
     /// Moves a tab to sit before `position` in a panel. In the other panel, it's shown and that panel takes over.
@@ -491,7 +532,7 @@ public final class Workspace {
 
     /// Opens a results tab in the active panel, and the bar that fills it.
     public func beginFind() {
-        guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, !hasOpenField else { return }
+        guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, cleanupSession == nil, !hasOpenField else { return }
         find?.stop()
         if viewer != nil { closeViewer() }
         let panel = active
@@ -530,7 +571,7 @@ public final class Workspace {
 
     /// Opens on the marked files, or the cursor's. Folders are left out, but packages count as files.
     public func beginRename() {
-        guard pending == nil, planning == nil, renameSession == nil, !hasOpenField else { return }
+        guard pending == nil, planning == nil, renameSession == nil, cleanupSession == nil, !hasOpenField else { return }
         let files = active.selectionEntries.filter { !$0.opensAsFolder }
         guard !active.isInsideArchive else { return say(OperationRefusal.readOnlyArchive.message) }
         guard !active.isResults else { return say(Panel.openFolderToRename) }
@@ -580,7 +621,7 @@ public final class Workspace {
     // MARK: Palette
 
     public func openPalette() {
-        guard renameSession == nil, compareSession == nil else { return }
+        guard renameSession == nil, compareSession == nil, cleanupSession == nil else { return }
         isPaletteOpen = true
     }
 
