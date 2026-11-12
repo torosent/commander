@@ -89,6 +89,12 @@ public final class PagedFile: Sendable {
         return rows
     }
 
+    /// How many columns the bytes from `start` to `end` take when drawn, for marking a match.
+    public static func displayWidth(_ file: PagedFile, from start: Int64, to end: Int64) -> Int {
+        guard end > start else { return 0 }
+        return display(file.bytes(at: start, count: Int(end - start))[...]).count
+    }
+
     private static func display(_ bytes: ArraySlice<UInt8>) -> String {
         let text = String(decoding: bytes, as: UTF8.self)
         guard bytes.contains(where: { $0 < 0x20 }) else { return text }
@@ -135,6 +141,69 @@ public final class PagedFile: Sendable {
         guard from > 0 else { return 0 }
         let boundary = window.firstIndex { $0 & 0xC0 != 0x80 } ?? 0
         return from + Int64(boundary)
+    }
+
+    // MARK: Search
+
+    /// The offset of the next match at or after `offset`, or before it when `backward`, wrapping round
+    /// the end once. ASCII letters match either case. Read a block at a time, so any size works, and
+    /// `isCancelled` is asked between blocks.
+    public func find(_ text: String, from offset: Int64, backward: Bool = false, isCancelled: () -> Bool = { false }) -> Int64? {
+        let needle = Self.fold(Array(text.utf8))
+        guard !needle.isEmpty else { return nil }
+        let size = self.size
+        let block: Int64 = 1024 * 1024
+        let start = min(max(offset, 0), size)
+        // Forward from the offset to the end, then from the start up to it. Backward, the other way round.
+        let spans: [(from: Int64, to: Int64)] = backward ? [(Int64(0), start), (start, size)] : [(start, size), (Int64(0), start)]
+        for (from, to) in spans {
+            if backward {
+                var end = to
+                while end > from {
+                    if isCancelled() { return nil }
+                    let begin = max(end - block, from)
+                    let window = Self.fold(bytes(at: begin, count: Int(min(end + Int64(needle.count) - 1, size) - begin)))
+                    if let hit = Self.lastIndex(of: needle, in: window, before: Int(end - begin)) { return begin + Int64(hit) }
+                    end = begin
+                }
+            } else {
+                var begin = from
+                while begin < to {
+                    if isCancelled() { return nil }
+                    let window = Self.fold(bytes(at: begin, count: Int(min(begin + block + Int64(needle.count) - 1, size) - begin)))
+                    if let hit = Self.firstIndex(of: needle, in: window), begin + Int64(hit) < to { return begin + Int64(hit) }
+                    begin += block
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func fold(_ bytes: [UInt8]) -> [UInt8] {
+        bytes.map { $0 >= 65 && $0 <= 90 ? $0 + 32 : $0 }
+    }
+
+    private static func firstIndex(of needle: [UInt8], in window: [UInt8]) -> Int? {
+        guard window.count >= needle.count else { return nil }
+        return window.withUnsafeBytes { bytes in
+            let base = bytes.baseAddress!
+            return memmem(base, bytes.count, needle, needle.count).map { UnsafeRawPointer($0) - base }
+        }
+    }
+
+    /// The last match starting before `limit`.
+    private static func lastIndex(of needle: [UInt8], in window: [UInt8], before limit: Int) -> Int? {
+        window.withUnsafeBytes { bytes in
+            let base = bytes.baseAddress!
+            var found: Int?
+            var from = 0
+            while from < limit, bytes.count - from >= needle.count,
+                  let hit = memmem(base + from, bytes.count - from, needle, needle.count).map({ UnsafeRawPointer($0) - base }), hit < limit {
+                found = hit
+                from = hit + 1
+            }
+            return found
+        }
     }
 
     // MARK: Hex

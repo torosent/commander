@@ -39,10 +39,14 @@ public struct LocalSource: FileSource {
         .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isHiddenKey, .fileSizeKey, .contentModificationDateKey,
     ]
 
+    private static let cloudKeys: [URLResourceKey] = [.ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey]
+
     private static func read(_ url: URL, sort: FileSort) throws -> Listing {
         let urls: [URL]
+        // Asked once for the folder, because the iCloud keys cost a lookup per file everywhere else.
+        let isCloud = (try? url.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true
         do {
-            urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [])
+            urls = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: isCloud ? keys + cloudKeys : keys, options: [])
         } catch {
             throw listingError(error)
         }
@@ -50,7 +54,10 @@ public struct LocalSource: FileSource {
         entries.reserveCapacity(urls.count)
         for (index, url) in urls.enumerated() {
             if index % 1024 == 0 { try Task.checkCancellation() }
-            if let entry = entry(url) { entries.append(entry) }
+            if var entry = entry(url) {
+                if isCloud, !entry.isDirectory { entry.cloud = CloudState(try? url.resourceValues(forKeys: Set(cloudKeys))) }
+                entries.append(entry)
+            }
         }
         try Task.checkCancellation()
         let free = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])

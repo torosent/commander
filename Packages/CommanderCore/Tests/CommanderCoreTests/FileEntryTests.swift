@@ -68,3 +68,74 @@ private func files(_ names: String...) -> [FileEntry] {
     #expect(Places.crumbs(for: URL(filePath: "/usr/bin"), home: home).map(\.title) == ["/", "usr", "bin"])
     #expect(Places.crumbs(for: URL(filePath: "/"), home: home).map(\.title) == ["/"])
 }
+
+@MainActor
+@Suite struct FileInfoTests {
+    @Test func readsAFilesDetails() throws {
+        let temp = try TempFolder()
+        let file = try temp.file("notes.txt", bytes: 1234)
+        chmod(file.path, 0o640)
+        let info = try #require(FileInfo.read(file))
+        #expect(info.size == 1234)
+        #expect(info.octal == "640")
+        #expect(info.symbolic == "rw-r-----")
+        #expect(info.owner == NSUserName())
+        #expect(!info.isFolder)
+    }
+
+    @Test func typedModesMustBeOctal() {
+        #expect(FileInfo.mode(from: "755") == 0o755)
+        #expect(FileInfo.mode(from: "0644") == 0o644)
+        #expect(FileInfo.mode(from: "789") == nil)
+        #expect(FileInfo.mode(from: "7") == nil)
+        #expect(FileInfo.mode(from: "77777") == nil)
+    }
+
+    @Test func permissionsAndTagsChangeOnDisk() async throws {
+        let temp = try TempFolder()
+        let file = try temp.file("a.sh", bytes: 1)
+        let session = InfoSession(try #require(FileInfo.read(file)))
+        session.setPermissions(typed: "751")
+        #expect(session.problem == nil)
+        var info = stat()
+        lstat(file.path, &info)
+        #expect(info.st_mode & 0o777 == 0o751)
+        session.setPermissions(typed: "9")
+        #expect(session.problem != nil)
+        session.setTags(typed: "Red, work, red, ")
+        #expect(session.info.tags == ["Red", "work"], "\(session.info.tags) \(String(describing: session.problem))")
+    }
+
+    @Test func aLinksPermissionsArentChanged() throws {
+        let temp = try TempFolder()
+        let target = try temp.file("target", bytes: 1)
+        chmod(target.path, 0o644)
+        let link = temp.url.appending(path: "link")
+        symlink(target.path, link.path)
+        #expect(throws: OperationError.self) { try FileInfo.setPermissions(0o777, at: link) }
+        var info = stat()
+        stat(target.path, &info)
+        #expect(info.st_mode & 0o777 == 0o644)
+    }
+
+    @Test func aFolderIsMeasured() async throws {
+        let temp = try TempFolder()
+        try temp.file("f/one", bytes: 100)
+        try temp.file("f/sub/two", bytes: 50)
+        let session = InfoSession(try #require(FileInfo.read(temp.url.appending(path: "f"))))
+        await session.measured()
+        #expect(session.folderTotals?.size == 150)
+        #expect(session.folderTotals?.count == 3)
+    }
+}
+
+@Suite struct CloudFileTests {
+    /// Without iCloud here, what can be checked is that nothing local is ever evicted.
+    @Test func aLocalFileIsNeverEvicted() throws {
+        let temp = try TempFolder()
+        let file = try temp.file("local.txt", bytes: 10)
+        #expect(CloudFiles.evict([file]) == ["local.txt isn't in iCloud."])
+        #expect((try? Data(contentsOf: file))?.count == 10)
+        #expect(CloudFiles.evictionProblem(temp.url) != nil)
+    }
+}

@@ -10,6 +10,8 @@ public final class Workspace {
     public private(set) var showHidden = false
     public var message: String?
     public var isGoingToPath = false
+    /// What the Go to bar starts with, such as `smb://` for Connect to Server.
+    public private(set) var goToStart = ""
     public private(set) var patternBar: PatternBar?
     public private(set) var pending: PendingOperation?
     /// These stay until dismissed, oldest first, because a failure shouldn't vanish on a timer or to a later job.
@@ -31,6 +33,10 @@ public final class Workspace {
     /// The two tabs about to be compared, while they're being chosen.
     public private(set) var compareChoice: CompareChoice?
     public private(set) var isPaletteOpen = false
+    /// The archive whose password is being typed in the status bar.
+    public private(set) var passwordArchive: URL?
+    /// The Get Info card, over the panels.
+    public private(set) var infoSession: InfoSession?
     /// The command line command still running.
     public private(set) var runningCommand: String?
     /// Bumped to hand keyboard focus to the viewer, or to the command line.
@@ -50,6 +56,8 @@ public final class Workspace {
     @ObservationIgnored private var messageTask: Task<Void, Never>?
     @ObservationIgnored private var patternOpens = 0
     @ObservationIgnored private var planning: Task<Void, Never>?
+    /// Stops a checksum, which shows in the status bar like a running command.
+    @ObservationIgnored private var checksumControl: JobControl?
 
     public init(left: URL, right: URL, source: any FileSource = RoutedSource()) {
         panels = [Panel(tabs: [TabState(location: left)], source: source), Panel(tabs: [TabState(location: right)], source: source)]
@@ -80,8 +88,9 @@ public final class Workspace {
         for panel in panels { panel.refresh(following: report.renames) }
         if report.kind == .sync { compareSession?.reload(keepingSkips: true) }
         if report.kind == .trash || report.kind == .delete { cleanupSession?.reload() }
-        let isUndoable = !report.renames.isEmpty && !report.isUndo
-        if isUndoable { registerUndo(of: report.renames) }
+        let isUndoable = (!report.renames.isEmpty || !report.transfers.isEmpty) && !report.isUndo
+        if isUndoable, !report.renames.isEmpty { registerUndo(of: report.renames) }
+        if isUndoable, !report.transfers.isEmpty { registerUndo(of: report.kind, report.transfers, undoing: true) }
         if report.needsAttention {
             reports.append(report)
         } else {
@@ -92,13 +101,14 @@ public final class Workspace {
     /// True while a bar or an inline edit is open, which another bar shouldn't open on top of.
     /// The keys reach these even when `isTyping` holds the menus back.
     private var hasOpenField: Bool {
-        patternBar != nil || isGoingToPath || isFindBarOpen || compareChoice != nil || panels.contains { $0.edit != nil }
+        patternBar != nil || isGoingToPath || isFindBarOpen || compareChoice != nil || passwordArchive != nil || panels.contains { $0.edit != nil }
     }
 
     public var isFindBarOpen: Bool { find?.isBarOpen == true }
 
     public var isTyping: Bool {
-        hasOpenField || isCommandLineFocused || isPaletteOpen || renameSession != nil || compareSession != nil || cleanupSession != nil
+        hasOpenField || isCommandLineFocused || isPaletteOpen || infoSession != nil
+            || renameSession != nil || compareSession != nil || cleanupSession != nil
     }
 
     public var session: Session {
@@ -152,7 +162,14 @@ public final class Workspace {
 
     public func beginGoTo() {
         if patternBar != nil { cancelPattern() }
+        goToStart = ""
         isGoingToPath = true
+    }
+
+    /// The Go to bar with `smb://` typed, since a server address goes there too.
+    public func beginConnect() {
+        beginGoTo()
+        goToStart = "smb://"
     }
 
     public func updatePattern(_ text: String) {
@@ -462,7 +479,7 @@ public final class Workspace {
         guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, cleanupSession == nil, !hasOpenField else { return }
         if viewer != nil { closeViewer() }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        cleanupSession = CleanupSession(here: active.isInsideArchive ? home : active.location, home: home)
+        cleanupSession = CleanupSession(here: active.isInsideArchive ? home : active.location, home: home, volumes: volumes.map(\.url))
     }
 
     public func closeCleanup() {
@@ -541,6 +558,24 @@ public final class Workspace {
         find = session
     }
 
+    /// Everything below the folder in one flat list, as Total Commander's branch view has it. It's a search
+    /// for every name, so it follows the same rules: hidden files as the panel shows them, packages closed.
+    public func showAllFiles() {
+        guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, cleanupSession == nil, !hasOpenField else { return }
+        guard !active.isInsideArchive else { return say("Archives can't be listed flat. Extract it first.") }
+        guard !active.isResults else { return say("Open a folder first.") }
+        find?.stop()
+        if viewer != nil { closeViewer() }
+        let panel = active
+        let session = FindSession(panel: panel, folder: panel.location, volumes: volumes.map(\.url), showHidden: showHidden)
+        session.title = "All in \(panel.location.lastPathComponent)"
+        panel.openResults(session.id)
+        find = session
+        session.scope = .folder
+        session.query = FindQuery(name: "*")
+        session.closeBar()
+    }
+
     /// Leaves the bar and keeps the tab, with the search still running if it hasn't finished.
     public func keepFind() {
         guard let find else { return }
@@ -616,6 +651,122 @@ public final class Workspace {
         var preview = OperationPreview(kind: .rename, folder: back.first?.to.deletingLastPathComponent(), items: items, alreadyThere: 0)
         preview.isUndo = true
         jobs.add(preview, choice: .replace)
+    }
+
+    // MARK: Undoing copies and moves
+
+    /// Registers the step that would reverse the last one: the undo of a copy or move, or its redo.
+    fileprivate func registerUndo(of kind: OperationKind, _ transfers: [FileRename], undoing: Bool) {
+        guard let undoManager else { return }
+        // A job ends outside any event, and a manager that doesn't group by event would refuse it without a group.
+        let needsGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0 && !undoManager.isUndoing && !undoManager.isRedoing
+        if needsGroup { undoManager.beginUndoGrouping() }
+        undoManager.registerUndo(withTarget: self) { workspace in
+            MainActor.assumeIsolated { workspace.replay(kind, transfers, undoing: undoing) }
+        }
+        undoManager.setActionName(kind == .copy ? "Copy" : "Move")
+        if needsGroup { undoManager.endUndoGrouping() }
+    }
+
+    /// Undoing a copy trashes the copies, and undoing a move moves the files back. Nothing is replaced on
+    /// the way: an item whose old place has been filled, or a copy changed since, is left and reported.
+    private func replay(_ kind: OperationKind, _ transfers: [FileRename], undoing: Bool) {
+        registerUndo(of: kind, transfers, undoing: !undoing)
+        let items: [PlannedItem] = transfers.compactMap { step in
+            let (from, to) = undoing ? (step.to, step.from) : (step.from, step.to)
+            guard let entry = LocalSource.entry(from) else { return nil }
+            // A trashed copy carries its original along, to check it against.
+            return PlannedItem(source: entry, target: to, existing: nil)
+        }
+        guard !items.isEmpty else { return say("Nothing to \(undoing ? "undo" : "redo"): those files have gone.") }
+        let isTrash = kind == .copy && undoing
+        var preview = OperationPreview(kind: isTrash ? .trash : kind, folder: isTrash ? nil : items[0].target?.deletingLastPathComponent(), items: items, alreadyThere: 0)
+        preview.isUndo = true
+        jobs.add(preview, choice: .skip)
+    }
+
+    // MARK: Get Info
+
+    /// About the cursor's item, or the folder itself on the `..` row.
+    public func beginInfo() {
+        guard infoSession == nil, !hasOpenField else { return }
+        guard !active.isInsideArchive else { return say("Copy this out of the archive to see its details.") }
+        let url = active.cursorEntry.map { $0.isParent ? active.location : $0.url } ?? active.location
+        guard let info = FileInfo.read(url) else { return say("That item can't be read.") }
+        infoSession = InfoSession(info)
+    }
+
+    public func closeInfo() {
+        infoSession?.stop()
+        infoSession = nil
+        returnFocus()
+    }
+
+    /// AirDrop, Mail, Messages and the rest, through the system's share picker.
+    public func share() {
+        guard !active.isInsideArchive else { return say("Copy files out of the archive to share them.") }
+        let urls = active.selectionEntries.map(\.url)
+        guard !urls.isEmpty else { return say(OperationRefusal.nothingSelected.message) }
+        desktop.share(urls)
+    }
+
+    // MARK: Volumes
+
+    /// The volume holding a folder, unless that's the startup disk, which can't be ejected.
+    public func volume(of folder: URL) -> URL? {
+        let real = ArchivePath.split(folder)?.archive ?? folder
+        guard let volume = (try? real.resourceValues(forKeys: [.volumeURLKey]))?.volume, volume.path != "/" else { return nil }
+        return volume
+    }
+
+    /// Whether the active panel is on a volume that can be ejected. From the mounted list, so drawing a menu
+    /// never waits on a sleeping network volume.
+    public var canEject: Bool {
+        volumes.contains { $0.url.path != "/" && FileNames.isInside(active.location, $0.url) }
+    }
+
+    /// Ejects a volume, or the active panel's. Panels showing it move to the home folder first, so they don't hold it.
+    public func eject(_ volume: URL? = nil) {
+        guard let volume = volume ?? self.volume(of: active.location) else { return say("The startup disk can't be ejected.") }
+        // A job could be reading or writing there, and stopping it halfway is the job's own decision.
+        guard jobs.current == nil, runningCommand == nil else { return say("Wait for what's running to finish, then eject.") }
+        let name = (try? volume.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? volume.lastPathComponent
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let moved = panels.filter { FileNames.isInside($0.location, volume) }.map { ($0, $0.location) }
+        for (panel, _) in moved { panel.navigate(to: home) }
+        if let viewer, let url = viewer.url, FileNames.isInside(url, volume) { closeViewer() }
+        say("Ejecting \(name)…")
+        Task {
+            if let problem = await desktop.eject(volume) {
+                // Still mounted, so the panels go back to where they were.
+                for (panel, location) in moved where panel.location == home { panel.navigate(to: location) }
+                say(problem)
+            } else {
+                refreshVolumes()
+                say("Ejected \(name).")
+            }
+        }
+    }
+
+    // MARK: iCloud
+
+    /// Downloads the selection, or with `evict`, removes the downloaded copy and leaves it in iCloud.
+    public func download(evict: Bool = false) {
+        guard !active.isInsideArchive else { return say(OperationRefusal.readOnlyArchive.message) }
+        let urls = active.selectionEntries.map(\.url)
+        guard !urls.isEmpty else { return say(OperationRefusal.nothingSelected.message) }
+        let panel = active
+        Task {
+            let problems = await Task.detached(priority: .userInitiated) { evict ? CloudFiles.evict(urls) : CloudFiles.download(urls) }.value
+            let done = urls.count - problems.count
+            let items = "\(done) item\(done == 1 ? "" : "s")"
+            if let first = problems.first {
+                say(done > 0 ? "\(evict ? "Removed the download of" : "Downloading") \(items). \(first)" : first)
+            } else {
+                say(evict ? "Removed the download of \(items). They stay in iCloud." : "Downloading \(items).")
+            }
+            panel.refresh()
+        }
     }
 
     // MARK: Palette
@@ -700,6 +851,7 @@ public final class Workspace {
     }
 
     public func stopCommand() {
+        checksumControl?.cancel()
         guard let process, process.isRunning else { return }
         wasStopped = true
         process.terminate()
@@ -733,6 +885,63 @@ public final class Workspace {
             viewer = shown
         }
         try? FileManager.default.removeItem(at: output)
+    }
+
+    // MARK: Archive passwords
+
+    /// Asks for the password of the archive the panel is inside, or the one on the cursor.
+    public func beginPassword() {
+        guard !hasOpenField, pending == nil else { return }
+        let archive = ArchivePath.split(active.location)?.archive
+            ?? active.selectionEntries.first(where: \.isArchive).map(\.url)
+        guard let archive else { return say("Move the cursor to an archive, or open one, then enter its password.") }
+        passwordArchive = archive
+    }
+
+    /// Kept for this session only. The panels list again, since an archive that hides its names can now be read.
+    public func setPassword(_ password: String) {
+        guard let archive = passwordArchive else { return }
+        passwordArchive = nil
+        returnFocus()
+        guard !password.isEmpty else { return }
+        ArchivePasswords.set(password, for: archive)
+        for panel in panels where ArchivePath.split(panel.location)?.archive == archive || panel.location == archive.deletingLastPathComponent() {
+            panel.refresh()
+        }
+        say("Password set for \(archive.lastPathComponent) until Commander quits. Extract again to use it.")
+    }
+
+    public func cancelPassword() {
+        passwordArchive = nil
+        returnFocus()
+    }
+
+    // MARK: Checksums
+
+    /// SHA-256 of the selected files, opened in the viewer. Folders are left out.
+    public func checksum() {
+        guard runningCommand == nil else { return say("A command is already running.") }
+        guard !active.isInsideArchive else { return say("Copy files out of the archive to check them.") }
+        let files = active.selectionEntries.filter { !$0.isDirectory }
+        guard !files.isEmpty else { return say("Move the cursor to a file, or mark some first.") }
+        let control = JobControl()
+        checksumControl = control
+        let title = "SHA-256"
+        runningCommand = title
+        let urls = files.map(\.url)
+        commandTask = Task {
+            let text = await Task.detached(priority: .userInitiated) { Checksum.report(urls, control: control) }.value
+            checksumControl = nil
+            runningCommand = nil
+            guard !control.isCancelled else { return say("Stopped \(title).") }
+            let output = FileManager.default.temporaryDirectory.appending(path: "commander-sha256-\(UUID().uuidString)")
+            guard (try? text.write(to: output, atomically: false, encoding: .utf8)) != nil else { return say("The checksums couldn't be shown.") }
+            let shown = viewer ?? Viewer()
+            shown.pin(output, title: "SHA-256 of \(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files")", cursor: active.cursorEntry)
+            viewer = shown
+            try? FileManager.default.removeItem(at: output)
+            say(urls.count == 1 ? "Checked 1 file." : "Checked \(urls.count) files.")
+        }
     }
 
     // MARK: Inside archives
@@ -792,9 +1001,26 @@ public final class Workspace {
         }
     }
 
-    /// Goes to a typed path. Returns what went wrong, if anything.
+    static let serverSchemes: Set<String> = ["smb", "cifs", "afp", "nfs", "ftp", "http", "https", "webdav"]
+
+    /// Goes to a typed path, or mounts a typed server address and goes there. Returns what went wrong, if anything.
     public func goTo(path: String) async -> String? {
-        let typed = (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
+        let trimmed = path.trimmingCharacters(in: .whitespaces)
+        if trimmed.contains("://") {
+            guard let server = URL(string: trimmed), let scheme = server.scheme?.lowercased(), Self.serverSchemes.contains(scheme),
+                  server.host?.isEmpty == false else {
+                return "Type a server address, like smb://server/share."
+            }
+            switch await desktop.mount(server) {
+            case .success(let folder):
+                refreshVolumes()
+                active.navigate(to: folder)
+                return nil
+            case .failure(let failure):
+                return failure.message
+            }
+        }
+        let typed = (trimmed as NSString).expandingTildeInPath
         guard !typed.isEmpty else { return "Enter a folder path." }
         let url = typed.hasPrefix("/")
             ? URL(filePath: typed, directoryHint: .isDirectory)
@@ -853,7 +1079,8 @@ public final class Panel {
     @ObservationIgnored private var markCounting: Task<Void, Never>?
     @ObservationIgnored private var rowStates: [String: RowPreview] = [:]
     @ObservationIgnored private var ghosts: [FileEntry] = []
-    @ObservationIgnored private var draftFolder: FileEntry?
+    /// The row of a folder or file being named, which isn't on disk until the name is committed.
+    @ObservationIgnored private var draft: FileEntry?
     @ObservationIgnored private var cursorBeforeDraft: URL?
 
     init(tabs: [TabState], source: any FileSource) {
@@ -1077,7 +1304,7 @@ public final class Panel {
     /// and the rows are rebuilt once, so a big preview doesn't shift them for every ghost.
     private func mergePreviewRows() {
         let start = tab.parent == nil ? 0 : 1
-        if let draftFolder { rows.insert(draftFolder, at: start) }
+        if let draft { rows.insert(draft, at: start) }
         guard !ghosts.isEmpty else { return }
         var merged = Array(rows[..<start])
         merged.reserveCapacity(rows.count + ghosts.count)
@@ -1151,15 +1378,24 @@ public final class Panel {
     static let openFolderToRename = "Press Return to open the folder, then rename from there."
 
     public func beginNewFolder() {
+        beginDraft(isFolder: true)
+    }
+
+    /// An empty file, named like a new folder is, which then opens in the editor.
+    public func beginNewFile() {
+        beginDraft(isFolder: false)
+    }
+
+    private func beginDraft(isFolder: Bool) {
         guard tab.failure == nil, edit == nil, workspace?.pending == nil else { return }
         guard !isInsideArchive else { workspace?.say(OperationRefusal.readOnlyArchive.message); return }
         guard !isResults else { workspace?.say("Open a folder first."); return }
-        let url = FileNames.freeFolder(in: location)
-        let draft = FileEntry(url: url, fileName: url.lastPathComponent, size: nil, modified: nil, isDirectory: true)
-        draftFolder = draft
+        let url = isFolder ? FileNames.freeFolder(in: location) : FileNames.freeFile(in: location)
+        let entry = FileEntry(url: url, fileName: url.lastPathComponent, size: isFolder ? nil : 0, modified: nil, isDirectory: isFolder)
+        draft = entry
         cursorBeforeDraft = cursorEntry?.url
         rebuildRows(cursor: url)
-        edit = EditState(kind: .newFolder, text: draft.name)
+        edit = EditState(kind: isFolder ? .newFolder : .newFile, text: entry.fileName)
     }
 
     public func beginRename() {
@@ -1171,8 +1407,8 @@ public final class Panel {
 
     public func cancelEdit() {
         edit = nil
-        if draftFolder != nil {
-            draftFolder = nil
+        if draft != nil {
+            draft = nil
             rebuildRows(cursor: cursorBeforeDraft)
         }
     }
@@ -1191,6 +1427,16 @@ public final class Panel {
             }
             cancelEdit()
             load(cursor: target)
+        case .newFile:
+            // Exclusive, so an existing file is never emptied.
+            let file = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o666)
+            guard file >= 0 else {
+                throw EditFailure(message: errno == EEXIST ? "\(text) already exists here." : "This folder can't be changed.")
+            }
+            close(file)
+            cancelEdit()
+            load(cursor: target)
+            workspace?.desktop.edit(target)
         case .rename(let source):
             guard source.lastPathComponent != text else { return cancelEdit() }
             do throws(OperationError) {

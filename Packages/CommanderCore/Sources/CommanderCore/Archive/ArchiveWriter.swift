@@ -19,8 +19,9 @@ public struct ArchiveWriter: Sendable {
         self.control = control
     }
 
-    /// Links are stored as links, and folders keep their contents, hidden files included.
-    /// Extended attributes and resource forks aren't stored, because neither format holds them portably.
+    /// Links are stored as links, and folders keep their contents, hidden files included. Extended
+    /// attributes and resource forks come too: in a TAR as pax attributes, and in a ZIP as the
+    /// `__MACOSX` AppleDouble entries Archive Utility writes and reads.
     public func compress(_ sources: [URL], to target: URL, format: ArchiveFormat) throws(OperationError) -> EngineReport {
         guard !FileNames.exists(target) else { throw .alreadyExists }
         guard let handle = archive_write_new() else { throw .unsupported("Out of memory.") }
@@ -40,7 +41,7 @@ public struct ArchiveWriter: Sendable {
 
         var report = EngineReport()
         for source in sources {
-            try add(source, as: source.lastPathComponent, to: handle, report: &report)
+            try add(source, as: source.lastPathComponent, to: handle, format: format, report: &report)
         }
         guard archive_write_close(handle) == ARCHIVE_OK else {
             throw .unsupported(archive_error_string(handle).map { String(cString: $0) } ?? "The archive couldn't be finished.")
@@ -50,7 +51,7 @@ public struct ArchiveWriter: Sendable {
         return report
     }
 
-    private func add(_ source: URL, as name: String, to handle: OpaquePointer, report: inout EngineReport) throws(OperationError) {
+    private func add(_ source: URL, as name: String, to handle: OpaquePointer, format: ArchiveFormat, report: inout EngineReport) throws(OperationError) {
         guard !control.isCancelled else { throw .cancelled }
         var info = stat()
         guard lstat(source.path, &info) == 0 else {
@@ -62,8 +63,16 @@ public struct ArchiveWriter: Sendable {
         archive_entry_set_pathname_utf8(entry, name)
         archive_entry_set_perm(entry, info.st_mode & 0o777)
         archive_entry_set_mtime(entry, info.st_mtimespec.tv_sec, 0)
+        let type = info.st_mode & S_IFMT
+        if format == .tarGz {
+            for attribute in ExtendedAttributes.read(source) {
+                attribute.value.withUnsafeBytes { archive_entry_xattr_add_entry(entry, attribute.name, $0.baseAddress, attribute.value.count) }
+            }
+        } else if type == S_IFREG || type == S_IFDIR, let double = ExtendedAttributes.appleDouble(of: source) {
+            try addAppleDouble(double, for: name, to: handle)
+        }
 
-        switch info.st_mode & S_IFMT {
+        switch type {
         case S_IFDIR:
             archive_entry_set_filetype(entry, UInt32(AE_IFDIR))
             try writeHeader(entry, to: handle)
@@ -75,7 +84,7 @@ public struct ArchiveWriter: Sendable {
                 return
             }
             for child in names.sorted() {
-                try add(source.appending(path: child), as: "\(name)/\(child)", to: handle, report: &report)
+                try add(source.appending(path: child), as: "\(name)/\(child)", to: handle, format: format, report: &report)
             }
         case S_IFLNK:
             guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: source.path) else {
@@ -99,6 +108,22 @@ public struct ArchiveWriter: Sendable {
             try copyData(from: file, to: handle)
         default:
             report.failures.append((name, "Special files aren't stored."))
+        }
+    }
+
+    /// `__MACOSX/folder/._name`, where Archive Utility looks for a file's attributes.
+    private func addAppleDouble(_ data: [UInt8], for name: String, to handle: OpaquePointer) throws(OperationError) {
+        guard let entry = archive_entry_new() else { throw .unsupported("Out of memory.") }
+        defer { archive_entry_free(entry) }
+        var parts = name.split(separator: "/").map(String.init)
+        parts[parts.count - 1] = "._" + parts[parts.count - 1]
+        archive_entry_set_pathname_utf8(entry, (["__MACOSX"] + parts).joined(separator: "/"))
+        archive_entry_set_filetype(entry, UInt32(AE_IFREG))
+        archive_entry_set_perm(entry, 0o644)
+        archive_entry_set_size(entry, Int64(data.count))
+        try writeHeader(entry, to: handle)
+        guard data.withUnsafeBytes({ archive_write_data(handle, $0.baseAddress, data.count) }) >= 0 else {
+            throw .unsupported(archive_error_string(handle).map { String(cString: $0) } ?? "The archive couldn't be written.")
         }
     }
 

@@ -97,7 +97,7 @@ public struct FileFinder: Sendable {
     public let control: JobControl
     let hits = SpotlightHits()
 
-    private static let keys: Set<URLResourceKey> = [.isHiddenKey, .isPackageKey, .isVolumeKey, .isRegularFileKey]
+    private static let keys: Set<URLResourceKey> = [.isHiddenKey, .isPackageKey, .isVolumeKey, .isRegularFileKey, .isDirectoryKey]
 
     public init(query: FindQuery, roots: [URL], showHidden: Bool, control: JobControl = JobControl()) {
         self.query = query
@@ -133,10 +133,12 @@ public struct FileFinder: Sendable {
                 takeHits(pass)
                 guard !pass.isDone, let url = walker.nextObject() as? URL else { return false }
                 guard let values = try? url.resourceValues(forKeys: Self.keys) else { return true }
+                // Only ever for a folder: after a file, the enumerator skips the next folder's contents instead.
+                let isFolder = values.isDirectory == true
                 if isSkipped(url, values) {
-                    walker.skipDescendants()
+                    if isFolder { walker.skipDescendants() }
                 } else {
-                    if values.isPackage == true { walker.skipDescendants() }
+                    if values.isPackage == true, isFolder { walker.skipDescendants() }
                     pass.consider(url)
                 }
                 return true
@@ -175,9 +177,31 @@ public struct FileFinder: Sendable {
         info.st_flags & UInt32(SF_DATALESS) != 0
     }
 
-    /// Folds ASCII case in the file as it reads, and looks across block edges.
-    /// shortcut: other letters match by exact bytes in UTF-8, so no accents or UTF-16. Decode text if that's missed.
-    static func contains(_ url: URL, _ needle: [UInt8], control: JobControl) -> Bool? {
+    /// The byte strings a text can appear as in a file: UTF-8 in both Unicode forms, which macOS and other
+    /// systems disagree on, and UTF-16 either way round. Each comes lowercase, uppercase and capitalised,
+    /// because only ASCII is folded while reading. Every form has its ASCII letters folded already.
+    static func needles(for text: String) -> [[UInt8]] {
+        let cases = [text.lowercased(), text.uppercased(), text.capitalized, text]
+        let forms = cases.flatMap { [$0.precomposedStringWithCanonicalMapping, $0.decomposedStringWithCanonicalMapping] }
+        var seen = Set<[UInt8]>()
+        var found: [[UInt8]] = []
+        for form in forms {
+            let units = Array(form.utf16)
+            let variants = [Array(form.utf8), units.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }, units.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] }]
+            for bytes in variants.map(foldASCII) where !bytes.isEmpty && seen.insert(bytes).inserted { found.append(bytes) }
+        }
+        return found
+    }
+
+    private static func foldASCII(_ bytes: [UInt8]) -> [UInt8] {
+        bytes.map { $0 >= 65 && $0 <= 90 ? $0 + 32 : $0 }
+    }
+
+    /// Folds ASCII case in the file as it reads, looks across block edges, and takes any of `needles`.
+    /// shortcut: letters outside ASCII match in lower, upper or capitalised form only, and accents must match.
+    /// Fold case per character if mixed-case words in other scripts are missed.
+    static func contains(_ url: URL, _ needles: [[UInt8]], control: JobControl) -> Bool? {
+        guard let longest = needles.map(\.count).max(), longest > 0 else { return false }
         // No pipes or links here: the caller checked it's a regular file, and this holds if it was swapped since.
         let file = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard file >= 0 else { return nil }
@@ -185,7 +209,7 @@ public struct FileFinder: Sendable {
         var info = stat()
         guard fstat(file, &info) == 0, !isPlaceholder(info) else { return nil }
         let size = 1024 * 1024
-        var buffer = [UInt8](repeating: 0, count: size + needle.count)
+        var buffer = [UInt8](repeating: 0, count: size + longest)
         var kept = 0
         while !control.isCancelled {
             let count = buffer.withUnsafeMutableBytes { read(file, $0.baseAddress! + kept, size) }
@@ -194,10 +218,12 @@ public struct FileFinder: Sendable {
             let total = kept + count
             let found = buffer.withUnsafeMutableBytes { bytes -> Bool in
                 for index in kept..<total where bytes[index] >= 65 && bytes[index] <= 90 { bytes[index] += 32 }
-                return memmem(bytes.baseAddress!, total, needle, needle.count) != nil
+                // UTF-16 forms of most text hold a NUL, and can't be in a block that has none, which is nearly every block.
+                let hasNul = memchr(bytes.baseAddress!, 0, total) != nil
+                return needles.contains { (hasNul || !$0.contains(0)) && memmem(bytes.baseAddress!, total, $0, $0.count) != nil }
             }
             if found { return true }
-            kept = min(needle.count - 1, total)
+            kept = min(longest - 1, total)
             buffer.withUnsafeMutableBytes { bytes in memmove(bytes.baseAddress!, bytes.baseAddress! + total - kept, kept) }
         }
         return false
@@ -208,7 +234,7 @@ public struct FileFinder: Sendable {
         let finder: FileFinder
         let emit: ([FileEntry]) -> Void
         let matchesName: (String) -> Bool
-        let needle: [UInt8]
+        let needles: [[UInt8]]
         var outcome = FindOutcome()
         var seen = Set<String>()
         var openFolders = Set<String>()
@@ -220,7 +246,7 @@ public struct FileFinder: Sendable {
             self.finder = finder
             self.emit = emit
             matchesName = finder.query.nameMatcher()
-            needle = finder.query.contains.utf8.map { $0 >= 65 && $0 <= 90 ? $0 + 32 : $0 }
+            needles = finder.query.contains.isEmpty ? [] : FileFinder.needles(for: finder.query.contains)
         }
 
         var isDone: Bool { outcome.reachedLimit || finder.control.isCancelled }
@@ -230,9 +256,9 @@ public struct FileFinder: Sendable {
             // By one Unicode form, because Spotlight and the walk needn't spell a path alike.
             let path = url.path.precomposedStringWithCanonicalMapping
             guard !seen.contains(path) else { return }
-            if !needle.isEmpty {
+            if !needles.isEmpty {
                 guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return }
-                guard let found = FileFinder.contains(url, needle, control: finder.control) else {
+                guard let found = FileFinder.contains(url, needles, control: finder.control) else {
                     seen.insert(path)
                     outcome.unreadable += 1
                     return

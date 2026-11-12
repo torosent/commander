@@ -24,16 +24,13 @@ The working design is [design/commander.html](design/commander.html), a clickabl
 
 ## v1 scope
 
-**In:** dual panels, tabs, sorting, marking, mark by pattern, invert, quick search, hidden files, history, go to path, viewer, copy, move, Trash, inline rename, multi-rename, command palette, command line, Open Terminal here, copy path, right-click menu with Open With, compress, uncompress, archives as read-only folders, compare and sync, Find Files, Free Up Space, real file icons, tabs that move between panes, settings, native menu bar.
+**In:** dual panels, tabs, sorting, marking, mark by pattern, invert, quick search, hidden files, history, go to path, viewer, copy, move, Trash, inline rename, multi-rename, command palette, command line, Open Terminal here, copy path, right-click menu with Open With, compress, uncompress, archives as read-only folders, compare and sync, Find Files, Free Up Space, real file icons, tabs that move between panes, settings, native menu bar, and the M10 additions: New File, Get Info with permissions and tags, Share, iCloud download and eviction, Eject, Connect to Server, undo for copy and move, find in the viewer, archive passwords, a flat view of a folder's tree, and checksums.
 
 **Out of v1:**
 - FTP/SFTP
 - Thumbnail view
-- Branch view
 - Rebindable keys
-- Permissions and tags editing
-- Undo for copy and move (the first candidate after v1)
-- Checksum tools
+- Verifying checksum files and other checksum types than SHA-256
 - File splitting
 - Auto-update
 - Adding to or deleting from an existing archive
@@ -84,18 +81,24 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | Refresh | ⌘R |
 | Back / forward | ⌘[ / ⌘] |
 | Go to path | ⌘⇧G |
+| Connect to Server | ⌥⌘K |
+| Eject this panel's volume | ⌥⌘E |
 | View beside | F3 or ⌘Y |
 | Viewer: text or hex | H in the viewer, or ⌘⇧H |
 | Viewer: focus | Tab, and Tab again to leave |
+| Viewer: find, next, previous | / or ⌥⌘F, then Return or N, ⇧Return or ⇧N. ⌘G also finds the next |
 | Edit | F4 or ⌘E |
 | Copy to other panel | F5 or ⌘⇧C |
 | Move to other panel | F6 or ⌘⇧M |
 | New folder | F7 or ⌘⇧N |
+| New file, which then opens in the editor | ⇧F4 or ⌥⌘N |
+| Get Info | ⌘I |
 | Move to Trash | F8 or ⌘⌫ |
 | Rename in place | ⇧F6 or ⌥⌘R |
 | Multi-rename | ⌘⇧R |
 | Compress / uncompress | ⌘⇧P / ⌘⇧U |
 | Compress: ZIP or TAR.GZ | Tab in the name field |
+| Archive password | ⌥⌘P |
 | Compare and sync | ⌘⇧D |
 | In compare: set direction, skip, trash | ← →, -, X |
 | In compare: mode, differences, allow deletions | 1 2 3, D, A |
@@ -105,6 +108,7 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | In Free Up Space: choose the group, all, none, invert | ⇧Space or click its heading, ⌘A, ⇧⌘A, * |
 | In Free Up Space: largest in Home or this folder | 1 2 |
 | Find Files | ⌘F |
+| Show all files below this folder | ⌘B |
 | In Find: this folder, this volume, all volumes | ⌘1 ⌘2 ⌘3 |
 | In results: stop the search, then close the tab | Esc |
 | Hidden files | ⌘⇧. |
@@ -119,7 +123,7 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | Move tab left / right | ⌥⌘[ / ⌥⌘] |
 | Choosing tabs to compare: first, second | ↑ ↓, ← → |
 | Sort by name, extension, size, modified | ⌃⌘1 to ⌃⌘4 |
-| Undo rename | ⌘Z |
+| Undo rename, copy or move | ⌘Z |
 
 ## Structure
 
@@ -429,6 +433,48 @@ Decided in M9:
 - Suggestions always come from the home folder, and the heading says so. The largest list looks in Home by default, with the active panel's folder as the other choice, because a list from one place under a heading naming another was unclear. Anything chosen in the old list is dropped when the scope changes, so nothing off screen can be trashed.
 - A group's heading shows whether all, some or none of it is chosen, and clicking it chooses or clears the whole group. The Mark menu acts on the cleanup rows while the screen is open, so ⌘A means the same thing everywhere.
 - Empty Trash asks in the status bar like any permanent delete, D to confirm, and removes only what the Trash held when last looked at. It covers the home folder's Trash, not other volumes'.
+
+### M10: Beyond Finder
+
+Added at the user's request while M9 was under way, to close the gaps that would still send daily work to Finder. Share, Download Now, Remove Download and Checksum have no key of their own: they're in the palette, the File menu and the right-click menu.
+
+- [x] New File: ⇧F4 or ⌥⌘N names an empty file in place, as New Folder does, then opens it in the editor
+- [x] Get Info: kind, where, size and size on disk (folders measured), dates, owner, what opens it, iCloud state, locked
+- [x] Permissions as an octal field for the keyboard and checkboxes for the mouse, and tags as a comma-separated list, both applied at once
+- [x] Share and AirDrop through the system share picker, from the right-click menu or the palette
+- [x] iCloud: rows not on this Mac show ☁︎ in the Size column, with Download Now and Remove Download
+- [x] Eject the active panel's volume, or any from the palette, and Connect to Server through the Go to bar
+- [x] Empty Trash also empties this user's Trash on other volumes
+- [x] Undo and redo for copy and move
+- [x] Find in the viewer, through files of any size, with the match marked
+- [x] Content search matches accented text in either Unicode form, in lower, upper or capitalised case, and UTF-16 files
+- [x] View Beside and Quick Look show files inside archives from a temporary copy
+- [x] Password-protected archives can be opened and extracted
+- [x] Compress keeps extended attributes and resource forks
+- [x] Show All Files Below: a folder's whole tree as one flat results tab
+- [x] SHA-256 checksums of the selection, opened in the viewer
+- [x] Prototype: New File, Get Info, the viewer's find bar, the server address in Go to, and palette entries for the rest
+
+**Tests:** real files throughout: undo and redo of copies and moves including Keep Both, a refused replace, a copy edited since and a filled place; permissions, tags and a link's permissions; a folder's size; ejecting a disk image; passwords on a ZIP made by `zip -P`; attributes and resource forks round-tripping through both formats and through `ditto`; Unicode and UTF-16 content; matches across 1 MB block edges.
+
+**Exit:** none of the gaps above needs Finder.
+
+**Status:** code complete, with 544 tests passing. Nothing in M10 has been tried in the running app yet: every item needs a hand check, most of all Connect to Server against a real share, Eject on a real drive, Share and AirDrop, iCloud download and eviction with a real iCloud Drive, Quick Look inside an archive, and the Get Info card with VoiceOver.
+
+Decided in M10:
+
+- Undo for a copy trashes the copies, and undo for a move moves the files back. Both are offered only when the whole job finished cleanly and every item landed at a new name, so Keep Both counts but a replace or a merge doesn't. An undo or redo never replaces anything: an item whose old place has since been filled stays where it is and is reported.
+- A copy is trashed by undo only if it still matches its original's size and date, because one edited since belongs to the user now. Folders are checked by kind only, since their dates move as things are added.
+- Get Info is a card over the panels, like the palette, not a separate window. It shows the cursor's item, or the folder on the `..` row. A link's own permissions mean nothing on macOS, so they're shown but not changed.
+- iCloud state is read only in folders iCloud holds, because asking costs a lookup per file. Remove Download refuses a file that hasn't finished uploading or has unresolved conflicts, and a folder only goes when every file in it qualifies.
+- Connect to Server is the Go to bar starting with `smb://`. NetFS mounts the share and the system asks for any password in its own dialog, so Commander never sees one. Ejecting moves panels showing the volume to the home folder first, and waits until no job or command is running.
+- An archive password is kept in memory, by the archive's real path, until the app quits. It's never written anywhere.
+- A ZIP stores attributes the way Archive Utility does, in `__MACOSX` AppleDouble entries, and a TAR.GZ as pax attributes. `com.apple.provenance` is left out, because only the system can write it. Listings hide `__MACOSX`.
+- Files inside archives are unpacked for viewing only up to 256 MB, so the cursor passing a large file doesn't unpack it. The last 8 copies are kept and the rest removed, with all removed at quit.
+- Content search builds every form of the text up front and looks for each with `memmem`. Mixed case outside ASCII, such as `äRGER`, and accents typed differently aren't matched.
+- Show All Files Below is a Find for every name in the folder, so hidden files, packages and other volumes follow the search's rules.
+- Checksums show in the viewer in `shasum -a 256` form, so the text can be saved and checked with `shasum -c`. They stop like a running command.
+- A bug from M8 turned up on the way: the folder walk skipped the next folder's contents after a hidden file, because `skipDescendants` was called on a file. Find Files could miss whole folders. It's now only called on folders.
 
 ## Open questions
 

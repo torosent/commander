@@ -20,6 +20,8 @@ public final class FindSession {
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let volumes: [URL]
     @ObservationIgnored private let showHidden: Bool
+    /// The tab's name when it isn't a typed search, such as a flat view of one folder.
+    @ObservationIgnored var title: String?
     @ObservationIgnored private var control = JobControl()
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -58,7 +60,7 @@ public final class FindSession {
         // Replaced even with nothing to search for, or the last search's task still counts as current.
         let control = JobControl()
         self.control = control
-        panel.resetResults(id, title: query.title, isEmpty: query.isEmpty)
+        panel.resetResults(id, title: title ?? query.title, isEmpty: query.isEmpty)
         guard !query.isEmpty else { return }
         isSearching = true
         let (query, scope, folder, volumes, showHidden) = (query, scope, folder, volumes, showHidden)

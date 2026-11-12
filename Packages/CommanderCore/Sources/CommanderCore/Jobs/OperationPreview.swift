@@ -202,6 +202,12 @@ public enum FileNames {
         name.precomposedStringWithCanonicalMapping.lowercased()
     }
 
+    /// True if `url` is `folder` or somewhere inside it, by path.
+    static func isInside(_ url: URL, _ folder: URL) -> Bool {
+        let (path, base) = (url.standardizedFileURL.path, folder.standardizedFileURL.path)
+        return path == base || path.hasPrefix(base.hasSuffix("/") ? base : base + "/")
+    }
+
     static func exists(_ url: URL) -> Bool {
         var info = stat()
         return lstat(url.path, &info) == 0
@@ -219,6 +225,12 @@ public enum FileNames {
             if !exists(next), !taken.contains(key(next)) { return next }
             count += 1
         }
+    }
+
+    /// The next free "untitled.txt" name.
+    static func freeFile(in folder: URL) -> URL {
+        let first = folder.appending(path: "untitled.txt")
+        return exists(first) ? free(first) : first
     }
 
     /// The next free "untitled folder" name.
@@ -303,6 +315,7 @@ public struct ArchiveDraft: Equatable, Sendable {
 public struct EditState: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case newFolder
+        case newFile
         case rename(URL)
     }
 

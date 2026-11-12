@@ -1,18 +1,46 @@
 import CArchive
 import Darwin
 import Foundation
+import os
 
 public enum ArchiveError: Error, Equatable, Sendable {
     case unreadable(String)
     case passwordProtected
+    case wrongPassword
     case cancelled
 
     public var message: String {
         switch self {
         case .unreadable(let detail): "This archive can't be read: \(detail)"
-        case .passwordProtected: "This archive is password-protected."
+        case .passwordProtected: "This archive is password-protected. Press ⌥⌘P to enter its password."
+        case .wrongPassword: "That password is wrong. Press ⌥⌘P to enter it again."
         case .cancelled: "Stopped."
         }
+    }
+}
+
+/// Passwords typed for archives, by path. Only in memory, so they go when the app quits.
+public enum ArchivePasswords {
+    private static let store = OSAllocatedUnfairLock(initialState: [String: String]())
+
+    /// By real path, so /tmp and /private/tmp are one archive.
+    private static func key(_ archive: URL) -> String {
+        FileNames.realPath(archive) ?? archive.standardizedFileURL.path
+    }
+
+    public static func set(_ password: String, for archive: URL) {
+        let key = key(archive)
+        store.withLock { $0[key] = password }
+    }
+
+    static func password(for archive: URL) -> String? {
+        let key = key(archive)
+        return store.withLock { $0[key] }
+    }
+
+    static func forget(_ archive: URL) {
+        let key = key(archive)
+        store.withLock { $0[key] = nil }
     }
 }
 
@@ -32,6 +60,10 @@ final class ArchiveReader {
         let modified: Date?
         let permissions: UInt16
         let isEncrypted: Bool
+        /// Extended attributes a TAR stored, the resource fork among them.
+        var attributes: [(name: String, value: [UInt8])] = []
+        /// A ZIP's `__MACOSX` entry for this one, which the library matches up, in AppleDouble form.
+        var appleDouble: [UInt8]?
     }
 
     private let handle: OpaquePointer
@@ -47,8 +79,12 @@ final class ArchiveReader {
         } else {
             archive_read_support_format_raw(handle)
         }
+        hasPassword = ArchivePasswords.password(for: url).map { archive_read_add_passphrase(handle, $0) == ARCHIVE_OK } ?? false
         guard archive_read_open_filename(handle, url.path, 64 * 1024) == ARCHIVE_OK else { throw problem() }
     }
+
+    /// Whether a typed password was handed to the library, so a failure to decrypt means it's wrong.
+    let hasPassword: Bool
 
     deinit {
         archive_read_free(handle)
@@ -56,8 +92,13 @@ final class ArchiveReader {
 
     private func problem() -> ArchiveError {
         let text = archive_error_string(handle).map { String(cString: $0) } ?? "unknown error"
-        return text.lowercased().contains("passphrase") || text.lowercased().contains("encrypted")
-            ? .passwordProtected : .unreadable(text)
+        let lower = text.lowercased()
+        // Encryption the library can't undo says so, and no password would help.
+        if lower.contains("unsupported") || lower.contains("not supported") { return .unreadable(text) }
+        if lower.contains("incorrect passphrase") || hasPassword && (lower.contains("passphrase") || lower.contains("decrypt")) {
+            return .wrongPassword
+        }
+        return lower.contains("passphrase") || lower.contains("encrypted") ? .passwordProtected : .unreadable(text)
     }
 
     /// How far through the file reading has got, for progress.
@@ -85,13 +126,26 @@ final class ArchiveReader {
             kind = .other
         }
         let time = archive_entry_mtime(entry)
+        var attributes: [(name: String, value: [UInt8])] = []
+        if archive_entry_xattr_reset(entry) > 0 {
+            var name: UnsafePointer<CChar>?
+            var value: UnsafeRawPointer?
+            var size = 0
+            while archive_entry_xattr_next(entry, &name, &value, &size) == ARCHIVE_OK, let name {
+                attributes.append((String(cString: name), value.map { Array(UnsafeRawBufferPointer(start: $0, count: size)) } ?? []))
+            }
+        }
+        var doubleSize = 0
+        let double = archive_entry_mac_metadata(entry, &doubleSize).map { Array(UnsafeRawBufferPointer(start: $0, count: doubleSize)) }
         return Header(
             path: singleName ?? Self.text(archive_entry_pathname_utf8(entry) ?? archive_entry_pathname(entry)),
             kind: kind,
             size: archive_entry_size_is_set(entry) != 0 ? archive_entry_size(entry) : nil,
             modified: time > 0 ? Date(timeIntervalSince1970: TimeInterval(time)) : nil,
             permissions: UInt16(archive_entry_perm(entry)),
-            isEncrypted: archive_entry_is_encrypted(entry) != 0
+            isEncrypted: archive_entry_is_encrypted(entry) != 0,
+            attributes: attributes,
+            appleDouble: double
         )
     }
 

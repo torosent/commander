@@ -6,6 +6,10 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var workspace: Workspace?
 
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { ArchivePeek.shared.clear() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let workspace, workspace.jobs.current != nil || workspace.runningCommand != nil else { return .terminateNow }
         let alert = NSAlert()
@@ -68,6 +72,9 @@ private struct BrowseCommands: Commands {
             Button("New Folder") { panel.beginNewFolder() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(workspace.isTyping)
+            Button("New File") { panel.beginNewFile() }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(workspace.isTyping)
         }
         CommandGroup(replacing: .saveItem) {
             Button("Close Tab") { panel.closeTab() }
@@ -91,6 +98,9 @@ private struct BrowseCommands: Commands {
             Button("Extract", action: workspace.beginExtract)
                 .keyboardShortcut("u", modifiers: [.command, .shift])
                 .disabled(workspace.isTyping)
+            Button("Enter Archive Password…", action: workspace.beginPassword)
+                .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(workspace.isTyping)
             Button("Compare and Sync…", action: workspace.beginCompare)
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(workspace.isTyping)
@@ -100,8 +110,17 @@ private struct BrowseCommands: Commands {
             Button("Find Files…", action: workspace.beginFind)
                 .keyboardShortcut("f")
                 .disabled(workspace.isTyping)
+            Button("Show All Files Below", action: workspace.showAllFiles)
+                .keyboardShortcut("b")
+                .disabled(workspace.isTyping)
             Button("Show Actions") { NSApp.sendAction(#selector(KeyTable.showActions(_:)), to: nil, from: nil) }
                 .keyboardShortcut("m", modifiers: [.command, .option])
+            Button("Get Info") { workspace.beginInfo() }
+                .keyboardShortcut("i")
+                .disabled(workspace.isTyping)
+            Button("Share…") { workspace.share() }.disabled(workspace.isTyping)
+            Button("Download Now") { workspace.download() }.disabled(workspace.isTyping)
+            Button("Remove Download") { workspace.download(evict: true) }.disabled(workspace.isTyping)
             Button("Copy Path") { workspace.copyPath() }
                 .keyboardShortcut("c", modifiers: [.command, .option])
                 .disabled(workspace.isTyping)
@@ -131,6 +150,12 @@ private struct BrowseCommands: Commands {
             Button("Show as Text or Hex") { workspace.viewer?.toggleHex() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
                 .disabled(workspace.viewer == nil)
+            Button("Find in Viewer") { workspace.viewer?.openSearch() }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+                .disabled(workspace.viewer?.file == nil)
+            Button("Find Next in Viewer") { workspace.viewer?.findNext() }
+                .keyboardShortcut("g")
+                .disabled(workspace.viewer?.searchText.isEmpty != false)
             Button("Quick Look", action: QuickLook.toggle).keyboardShortcut("y", modifiers: [.command, .shift])
             Button(workspace.showHidden ? "Hide Hidden Files" : "Show Hidden Files") { workspace.toggleHidden() }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
@@ -169,6 +194,10 @@ private struct BrowseCommands: Commands {
             Button("Enclosing Folder") { panel.goUp() }.keyboardShortcut(.upArrow)
             Button("Open as Folder") { panel.openCursor(asFolder: true) }.keyboardShortcut(.downArrow)
             Button("Go to Path…") { workspace.beginGoTo() }.keyboardShortcut("g", modifiers: [.command, .shift])
+            Button("Connect to Server…") { workspace.beginConnect() }.keyboardShortcut("k", modifiers: [.command, .option])
+            Button("Eject") { workspace.eject() }
+                .keyboardShortcut("e", modifiers: [.command, .option])
+                .disabled(!workspace.canEject)
             Divider()
             ForEach(Places.favorites()) { place($0) }
             if !workspace.volumes.isEmpty {

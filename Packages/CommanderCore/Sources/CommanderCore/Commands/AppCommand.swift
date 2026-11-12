@@ -21,6 +21,11 @@ public struct AppCommand: Identifiable {
     }
 }
 
+public struct MountFailure: Error, Sendable {
+    public let message: String
+    public init(message: String) { self.message = message }
+}
+
 /// What only the app itself can do. The core asks, and stays free of UI imports.
 @MainActor
 public struct Desktop {
@@ -31,6 +36,10 @@ public struct Desktop {
     public var pastedFiles: () -> [URL] = { [] }
     public var quickLook: () -> Void = {}
     public var showActions: () -> Void = {}
+    public var share: ([URL]) -> Void = { _ in }
+    /// Each returns what went wrong, if anything.
+    public var eject: (URL) async -> String? = { _ in "Ejecting isn't available." }
+    public var mount: (URL) async -> Result<URL, MountFailure> = { _ in .failure(MountFailure(message: "Connecting isn't available.")) }
     public var undo: () -> Void = {}
     public var openFullDiskAccess: () -> Void = {}
 
@@ -60,16 +69,20 @@ extension Workspace {
         var list = [
             AppCommand("View Beside", "F3 or ⌘Y", "eye") { [self] in toggleViewer() },
             AppCommand("Show as Text or Hex", "⌘⇧H", "number", enabled: viewer != nil) { [self] in viewer?.toggleHex() },
+            AppCommand("Find in Viewer", "/ or ⌥⌘F", "text.magnifyingglass", enabled: viewer?.file != nil) { [self] in viewer?.openSearch() },
+            AppCommand("Find Next in Viewer", "N or ⌘G", "chevron.down", enabled: viewer?.searchText.isEmpty == false) { [self] in viewer?.findNext() },
+            AppCommand("Find Previous in Viewer", "⇧N", "chevron.up", enabled: viewer?.searchText.isEmpty == false) { [self] in viewer?.findNext(backward: true) },
             AppCommand("Quick Look", "⇧F3 or ⌘⇧Y", "eye.circle") { [self] in desktop.quickLook() },
             AppCommand("Edit", "F4 or ⌘E", "pencil") { [self] in edit() },
             AppCommand("Copy to Other Panel", "F5 or ⌘⇧C", "doc.on.doc", enabled: chosen) { [self] in begin(.copy) },
             AppCommand("Move to Other Panel", "F6 or ⌘⇧M", "arrow.right", enabled: chosen) { [self] in begin(.move) },
             AppCommand("New Folder", "F7 or ⌘⇧N", "plus", enabled: idle) { panel.beginNewFolder() },
+            AppCommand("New File", "⇧F4 or ⌥⌘N", "doc.badge.plus", enabled: idle) { panel.beginNewFile() },
             AppCommand("Move to Trash", "F8 or ⌘⌫", "trash", enabled: chosen) { [self] in begin(.trash) },
             AppCommand("Delete Permanently", "⇧F8 or ⌥⌘⌫", "trash.slash", enabled: chosen) { [self] in begin(.delete) },
             AppCommand("Rename", "⇧F6 or ⌥⌘R", "character.cursor.ibeam", enabled: idle) { panel.beginRename() },
             AppCommand("Multi-Rename", "⌘⇧R", "text.cursor", enabled: chosen) { [self] in beginRename() },
-            AppCommand("Undo Rename", "⌘Z", "arrow.uturn.backward") { [self] in desktop.undo() },
+            AppCommand("Undo", "⌘Z", "arrow.uturn.backward") { [self] in desktop.undo() },
             AppCommand("Show Actions", "⇧F10 or ⌥⌘M", "ellipsis.circle") { [self] in desktop.showActions() },
             AppCommand("Copy Files", "⌘C", "doc.on.clipboard", enabled: chosen) { [self] in
                 copyFiles(panel.selectionEntries, in: panel)
@@ -77,12 +90,19 @@ extension Workspace {
             AppCommand("Paste Files", "⌘V", "doc.on.clipboard.fill", enabled: idle) { [self] in paste(desktop.pastedFiles(), move: false) },
             AppCommand("Compress to Other Panel", "⌘⇧P", "archivebox", enabled: chosen) { [self] in beginCompress() },
             AppCommand("Extract to Other Panel", "⌘⇧U", "archivebox.fill", enabled: chosen) { [self] in beginExtract() },
+            AppCommand("Enter Archive Password", "⌥⌘P", "key", enabled: idle) { [self] in beginPassword() },
             AppCommand("Compare and Sync", "⌘⇧D", "rectangle.split.2x1") { [self] in beginCompare() },
             AppCommand("Free Up Space", "⌘⇧K", "chart.pie", enabled: idle) { [self] in beginCleanup() },
             AppCommand("Find Files", "⌘F", "magnifyingglass", enabled: idle) { [self] in beginFind() },
+            AppCommand("Show All Files Below", "⌘B", "list.bullet.indent", enabled: idle) { [self] in showAllFiles() },
             AppCommand("Stop Search", "Esc", "stop", enabled: find?.isSearching == true) { [self] in find?.stop() },
             AppCommand("Move Here", "⌥⌘V", "arrow.down.doc", enabled: idle) { [self] in paste(desktop.pastedFiles(), move: true) },
             AppCommand("Copy Path", "⌥⌘C", "link") { [self] in copyPath() },
+            AppCommand("Checksum (SHA-256)", "", "number.square", enabled: chosen) { [self] in checksum() },
+            AppCommand("Get Info", "⌘I", "info.circle", enabled: idle) { [self] in beginInfo() },
+            AppCommand("Share…", "", "square.and.arrow.up", enabled: chosen) { [self] in share() },
+            AppCommand("Download Now", "", "icloud.and.arrow.down", enabled: chosen) { [self] in download() },
+            AppCommand("Remove Download", "", "icloud.slash", enabled: chosen) { [self] in download(evict: true) },
             AppCommand("Open Terminal Here", "⌘⇧T", "terminal") { [self] in openTerminal() },
             AppCommand("Go to Command Line", "⌘L", "chevron.right") { [self] in focusCommandLine() },
             AppCommand("Stop Job", "", "stop", enabled: jobs.current != nil) { [self] in jobs.stopCurrent() },
@@ -98,6 +118,8 @@ extension Workspace {
             AppCommand("Enclosing Folder", "⌘↑", "arrow.up") { panel.goUp() },
             AppCommand("Open as Folder", "⌘↓", "arrow.down") { panel.openCursor(asFolder: true) },
             AppCommand("Go to Path", "⌘⇧G", "folder") { [self] in beginGoTo() },
+            AppCommand("Connect to Server", "⌥⌘K", "network") { [self] in beginConnect() },
+            AppCommand("Eject", "⌥⌘E", "eject", enabled: canEject) { [self] in eject() },
             AppCommand("Switch Panel", "Tab", "arrow.left.arrow.right") { [self] in switchPanel() },
             AppCommand("New Tab", "⌘T", "plus.square") { panel.newTab() },
             AppCommand("Close Tab", "⌘W", "xmark.square", enabled: panel.tabs.count > 1) { panel.closeTab() },
@@ -116,6 +138,9 @@ extension Workspace {
         ]
         for place in Places.favorites() + volumes {
             list.append(AppCommand("Go to \(place.title)", "", "folder", id: place.url.path) { panel.navigate(to: place.url) })
+        }
+        for place in volumes where place.url.path != "/" {
+            list.append(AppCommand("Eject \(place.title)", "", "eject", id: "eject " + place.url.path) { [self] in eject(place.url) })
         }
         return list
     }

@@ -41,6 +41,9 @@ public struct JobReport: Sendable {
     public var wasStopped = false
     /// What a finished rename did, so it can be undone.
     public var renames: [FileRename] = []
+    /// What a copy or move made, from where, so it can be undone. Empty unless every item landed at a
+    /// new name and nothing failed, because an undo that half works would be harder to trust than none.
+    public var transfers: [FileRename] = []
     public var isUndo = false
 
     /// Anything the user should see and dismiss rather than a passing note.
@@ -151,6 +154,8 @@ public final class JobQueue {
         if preview.kind == .compress { return compress(preview, control) }
         if preview.kind == .extract { return extract(preview, choice, control) }
         var report = JobReport(kind: preview.kind)
+        report.isUndo = preview.isUndo
+        var isUndoable = preview.kind == .copy || preview.kind == .move
         let engine = CopyEngine(control: control)
         let sizes = measure(preview, choice, control)
         control.expect(bytes: sizes.values.reduce(0, +))
@@ -166,6 +171,8 @@ public final class JobQueue {
             do {
                 switch preview.kind {
                 case .trash:
+                    // Undoing a copy: the copy goes only if it still matches what it was copied from.
+                    if preview.isUndo, let original = item.target { try Self.stillMatches(item.source.url, original) }
                     try FileManager.default.trashItem(at: item.source.url, resultingItemURL: nil)
                 case .delete:
                     // Removes a link rather than what it points to.
@@ -181,6 +188,8 @@ public final class JobQueue {
                         report.skipped += 1
                         continue
                     }
+                    // An undo or redo puts things back only where nothing has appeared since, not even a folder to merge into.
+                    if preview.isUndo, FileNames.exists(target) { throw OperationError.alreadyExists }
                     // Only a conflict the preview showed may be replaced, and only as it showed it.
                     let conflict = item.existing == nil ? ConflictChoice.skip : choice
                     let result = preview.kind == .copy
@@ -188,6 +197,9 @@ public final class JobQueue {
                         : try engine.transfer(item.source.url, to: target, conflict: conflict, expected: item.existing, moved: &moved)
                     report.keptNewer += result.keptNewer
                     report.failures += result.failures
+                    // A replace or a merge changed what was already there, which undo can't give back.
+                    if item.existing != nil, choice != .keepBoth { isUndoable = false }
+                    report.transfers.append(FileRename(from: item.source.url, to: target))
                     if moved.items.count >= CopyEngine.settleBatch { report.failures += engine.settle(&moved).failures }
                 }
                 report.succeeded += 1
@@ -203,7 +215,23 @@ public final class JobQueue {
         }
         // After a stop as well, which mustn't leave finished files on both sides.
         report.failures += engine.settle(&moved).failures
+        if !isUndoable || preview.isUndo || !report.failures.isEmpty || report.wasStopped || report.keptNewer > 0 {
+            report.transfers = []
+        }
         return report
+    }
+
+    /// A copy someone has changed since is theirs now, so undoing the copy leaves it alone.
+    private nonisolated static func stillMatches(_ copy: URL, _ original: URL) throws(OperationError) {
+        var made = stat()
+        var source = stat()
+        guard lstat(copy.path, &made) == 0 else { throw .system(errno) }
+        // A folder's date moves as things are added, so only its kind is compared.
+        if made.st_mode & S_IFMT == S_IFDIR, lstat(original.path, &source) == 0, source.st_mode & S_IFMT == S_IFDIR { return }
+        guard lstat(original.path, &source) == 0, source.st_mode & S_IFMT == made.st_mode & S_IFMT, source.st_size == made.st_size,
+              source.st_mtimespec.tv_sec == made.st_mtimespec.tv_sec else {
+            throw .unsupported("It changed after the copy, so it was left alone.")
+        }
     }
 
     /// One row of a sync. No target means it goes to Trash.

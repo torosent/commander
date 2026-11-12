@@ -55,7 +55,7 @@ import Testing
         await right.loaded()
         #expect(left.markedCount == 0)
         #expect(right.rows.count == 3)
-        #expect(app.message == "Copied 2 items.")
+        #expect(app.message == "Copied 2 items. Press ⌘Z to undo.")
     }
 
     @Test func ghostRowsLandInSortedOrder() async throws {
@@ -612,6 +612,33 @@ import Testing
         left.cancelEdit()
     }
 
+    @Test func newFileCreatesAnEmptyFileAndOpensIt() async throws {
+        let temp = try TempFolder()
+        let (app, left, _) = try await setup(temp)
+        var edited: [URL] = []
+        app.desktop.edit = { edited.append($0) }
+        left.beginNewFile()
+        #expect(left.cursorEntry?.fileName == "untitled.txt")
+        try left.commitEdit("notes.md")
+        await left.loaded()
+        let file = temp.url.appending(path: "a/notes.md")
+        #expect((try? Data(contentsOf: file))?.isEmpty == true)
+        #expect(left.cursorEntry?.fileName == "notes.md")
+        #expect(edited.map(\.lastPathComponent) == ["notes.md"])
+    }
+
+    @Test func newFileNeverEmptiesAnExistingOne() async throws {
+        let temp = try TempFolder()
+        let (_, left, _) = try await setup(temp)
+        let file = try temp.file("a/keep.txt", bytes: 10)
+        await reload(left)
+        left.beginNewFile()
+        #expect(throws: EditFailure.self) { try left.commitEdit("keep.txt") }
+        #expect((try? Data(contentsOf: file))?.count == 10)
+        left.cancelEdit()
+        #expect(!FileNames.exists(temp.url.appending(path: "a/untitled.txt")))
+    }
+
     @Test func renameThenUndo() async throws {
         let temp = try TempFolder()
         let (app, left, _) = try await setup(temp)
@@ -860,5 +887,117 @@ import Testing
             }
         }
         #expect(compared == 10_000)
+    }
+}
+
+@MainActor
+@Suite struct TransferUndoTests {
+    private func setup(_ temp: TempFolder) async throws -> (Workspace, UndoManager) {
+        let app = Workspace(left: try temp.folder("a"), right: try temp.folder("b"))
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        app.undoManager = undo
+        for panel in app.panels {
+            panel.refresh()
+            await panel.loaded()
+        }
+        return (app, undo)
+    }
+
+    /// Runs the operation on everything in the left panel, inside one undo group.
+    private func run(_ kind: OperationKind, _ app: Workspace, _ undo: UndoManager, choice: ConflictChoice? = nil) async {
+        app.panels[0].refresh()
+        await app.panels[0].loaded()
+        app.panels[0].markAll()
+        undo.beginUndoGrouping()
+        app.begin(kind)
+        await app.planned()
+        if let choice { app.choose(choice) }
+        app.runOperation()
+        await app.jobs.finished()
+        undo.endUndoGrouping()
+    }
+
+    private func step(_ action: () -> Void, _ app: Workspace) async {
+        action()
+        await app.jobs.finished()
+    }
+
+    @Test func undoingACopyTrashesTheCopiesAndRedoCopiesAgain() async throws {
+        let temp = try TempFolder()
+        let (app, undo) = try await setup(temp)
+        try temp.file("a/one.txt", bytes: 100)
+        try temp.file("a/folder/inner.txt", bytes: 10)
+        await run(.copy, app, undo)
+        #expect(FileNames.exists(temp.url.appending(path: "b/one.txt")))
+        #expect(undo.undoActionName == "Copy")
+        await step(undo.undo, app)
+        #expect(!FileNames.exists(temp.url.appending(path: "b/one.txt")))
+        #expect(!FileNames.exists(temp.url.appending(path: "b/folder")))
+        #expect(FileNames.exists(temp.url.appending(path: "a/one.txt")))
+        await step(undo.redo, app)
+        #expect((try? Data(contentsOf: temp.url.appending(path: "b/folder/inner.txt")))?.count == 10)
+        #expect(undo.canUndo)
+    }
+
+    @Test func undoingAMoveMovesItBackAndRedoMovesItAgain() async throws {
+        let temp = try TempFolder()
+        let (app, undo) = try await setup(temp)
+        try temp.file("a/one.txt", bytes: 100)
+        await run(.move, app, undo)
+        #expect(!FileNames.exists(temp.url.appending(path: "a/one.txt")))
+        await step(undo.undo, app)
+        #expect((try? Data(contentsOf: temp.url.appending(path: "a/one.txt")))?.count == 100)
+        #expect(!FileNames.exists(temp.url.appending(path: "b/one.txt")))
+        await step(undo.redo, app)
+        #expect(FileNames.exists(temp.url.appending(path: "b/one.txt")))
+        #expect(!FileNames.exists(temp.url.appending(path: "a/one.txt")))
+    }
+
+    @Test func undoLeavesACopyThatChangedSince() async throws {
+        let temp = try TempFolder()
+        let (app, undo) = try await setup(temp)
+        try temp.file("a/one.txt", bytes: 100)
+        await run(.copy, app, undo)
+        let copy = temp.url.appending(path: "b/one.txt")
+        try Data(repeating: 1, count: 5).write(to: copy)
+        await step(undo.undo, app)
+        #expect((try? Data(contentsOf: copy))?.count == 5)
+        #expect(app.report?.failures.isEmpty == false)
+    }
+
+    @Test func undoingAMoveNeverReplacesWhatTookItsPlace() async throws {
+        let temp = try TempFolder()
+        let (app, undo) = try await setup(temp)
+        try temp.file("a/one.txt", bytes: 100)
+        await run(.move, app, undo)
+        try temp.file("a/one.txt", bytes: 7)
+        await step(undo.undo, app)
+        #expect((try? Data(contentsOf: temp.url.appending(path: "a/one.txt")))?.count == 7)
+        #expect(FileNames.exists(temp.url.appending(path: "b/one.txt")))
+    }
+
+    @Test func aReplaceCantBeUndone() async throws {
+        let temp = try TempFolder()
+        let (app, undo) = try await setup(temp)
+        try temp.file("a/one.txt", bytes: 100)
+        try temp.file("b/one.txt", bytes: 3)
+        await run(.copy, app, undo, choice: .replace)
+        #expect((try? Data(contentsOf: temp.url.appending(path: "b/one.txt")))?.count == 100)
+        // An empty group still counts for canUndo, so the name says whether anything was registered.
+        #expect(undo.undoActionName.isEmpty)
+        #expect(app.message?.contains("⌘Z") == false)
+    }
+
+    @Test func keepBothCanBeUndone() async throws {
+        let temp = try TempFolder()
+        let (app, undo) = try await setup(temp)
+        try temp.file("a/one.txt", bytes: 100)
+        try temp.file("b/one.txt", bytes: 3)
+        await run(.copy, app, undo, choice: .keepBoth)
+        #expect(FileNames.exists(temp.url.appending(path: "b/one 2.txt")))
+        await step(undo.undo, app)
+        #expect(!FileNames.exists(temp.url.appending(path: "b/one 2.txt")))
+        #expect((try? Data(contentsOf: temp.url.appending(path: "b/one.txt")))?.count == 3)
     }
 }

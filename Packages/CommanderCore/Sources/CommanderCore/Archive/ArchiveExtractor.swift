@@ -130,7 +130,11 @@ public struct ArchiveExtractor: Sendable {
         let payload: URL
         var links: [(parts: [String], target: String)] = []
         var hardLinks: [(parts: [String], source: [String])] = []
+        /// Attributes from a ZIP's `__MACOSX` entries, put back once the files exist.
+        var doubles: [(parts: [String], data: [UInt8])] = []
     }
+
+
 
     private func unpack(_ archive: URL, into selections: inout [Selection]) throws(OperationError) -> EngineReport {
         var report = EngineReport()
@@ -175,15 +179,23 @@ public struct ArchiveExtractor: Sendable {
                 report.failures.append((header.path, Self.blocked))
                 continue
             }
+            // Archive Utility's store of attributes. The library hands each one over with its file instead,
+            // but one it couldn't match is still no file of its own.
+            if parts.first == "__MACOSX" { continue }
             guard let (index, path) = place(parts) else { continue }
             let payload = selections[index].payload
             do throws(OperationError) {
                 switch header.kind {
                 case .folder:
                     try makeFolders(url(path, in: payload))
+                    if !ExtendedAttributes.write(header.attributes, to: url(path, in: payload)) {
+                        report.failures.append((header.path, "Some of its extended attributes couldn't be kept."))
+                    }
+                    if let double = header.appleDouble { selections[index].doubles.append((path, double)) }
                 case .file:
-                    if header.isEncrypted { throw .unsupported("It's password-protected.") }
+                    if header.isEncrypted, !reader.hasPassword { throw .unsupported("It's password-protected. Press ⌥⌘P to enter the archive's password, then try again.") }
                     try write(reader, header, to: url(path, in: payload), tick: tick)
+                    if let double = header.appleDouble { selections[index].doubles.append((path, double)) }
                 case .link(let target):
                     selections[index].links.append((path, target))
                 case .hardLink(let source):
@@ -202,6 +214,10 @@ public struct ArchiveExtractor: Sendable {
             }
         }
         for selection in selections {
+            // Before any link exists, so nothing here can be steered through one.
+            for double in selection.doubles where !ExtendedAttributes.unpack(double.data, onto: url(double.parts, in: selection.payload)) {
+                report.failures.append((double.parts.joined(separator: "/"), "Its extended attributes couldn't be kept."))
+            }
             for link in selection.hardLinks {
                 let target = url(link.parts, in: selection.payload)
                 if (try? makeFolders(target.deletingLastPathComponent())) == nil
@@ -250,6 +266,7 @@ public struct ArchiveExtractor: Sendable {
         }
         // A sparse entry ends in a hole, which no block writes.
         if let size = header.size, size > written { ftruncate(file, off_t(size)) }
+        ExtendedAttributes.write(header.attributes, to: target)
         // Permissions without setuid, setgid or sticky, and always readable by the owner.
         fchmod(file, header.permissions & 0o777 | 0o600)
         if let modified = header.modified {

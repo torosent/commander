@@ -11,6 +11,7 @@ struct ViewerPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if viewer.isSearchOpen { ViewerFindBar(workspace: workspace, viewer: viewer) }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             footer
         }
@@ -69,6 +70,43 @@ struct ViewerPanel: View {
     }
 }
 
+/// Find in the file on show. Return finds the next match, ⇧Return the one before, and Esc closes.
+private struct ViewerFindBar: View {
+    let workspace: Workspace
+    @Bindable var viewer: Viewer
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.dim).accessibilityHidden(true)
+            TextField("Find in file", text: $viewer.searchText, prompt: Text("Find in file"))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .frame(maxWidth: 260)
+                .focused($isFocused)
+                .onSubmit { viewer.findNext(backward: NSEvent.modifierFlags.contains(.shift)) }
+                .onExitCommand(perform: close)
+            Text(viewer.searchNotice ?? "↩ next · ⇧↩ previous").foregroundStyle(viewer.searchNotice == nil ? Theme.dim : Theme.ink).lineLimit(1)
+            Spacer()
+            Button(action: close) { Image(systemName: "xmark").foregroundStyle(Theme.dim) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close find")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+        .onAppear { DispatchQueue.main.async { isFocused = true } }
+        .onChange(of: viewer.searchFocusTick) { isFocused = true }
+        .onChange(of: viewer.searchNotice) { _, notice in Announcement.say(notice) }
+    }
+
+    private func close() {
+        viewer.closeSearch()
+        workspace.switchPanel()
+    }
+}
+
 private struct QuickLookView: NSViewRepresentable {
     let url: URL
     let modified: Date?
@@ -116,7 +154,11 @@ private struct PagedView: NSViewRepresentable {
         view.onLeave = workspace.returnFocus
         view.onClose = workspace.closeViewer
         view.onToggle = viewer.toggleHex
+        view.onFind = viewer.openSearch
+        view.onFindNext = { viewer.findNext(backward: $0) }
+        view.onScroll = { viewer.shownOffset = $0 }
         view.show(file, url: url, hex: mode == .hex)
+        view.reveal(viewer.hit, tick: viewer.hitTick, length: viewer.searchText.utf8.count)
         if view.focusTick != focusTick {
             view.focusTick = focusTick
             view.window?.makeFirstResponder(view)
@@ -136,6 +178,12 @@ final class PagedTextView: NSView {
     var onLeave: () -> Void = {}
     var onClose: () -> Void = {}
     var onToggle: () -> Void = {}
+    var onFind: () -> Void = {}
+    var onFindNext: (Bool) -> Void = { _ in }
+    var onScroll: (Int64) -> Void = { _ in }
+    /// The match being shown, and which search found it.
+    private var hit: (offset: Int64, length: Int)?
+    private var hitTick = 0
 
     /// What the end of the file was worked out for. Finding it reads back from the end, so it's kept.
     private struct End: Equatable {
@@ -227,6 +275,27 @@ final class PagedTextView: NSView {
         return start
     }
 
+    /// Scrolls a new match into view, with a couple of rows above it, and marks it.
+    func reveal(_ offset: Int64?, tick: Int, length: Int) {
+        guard tick != hitTick else { return }
+        hitTick = tick
+        guard let file, let offset else {
+            hit = nil
+            return needsDisplay = true
+        }
+        hit = (offset, length)
+        let start = isHex ? offset - offset % Int64(hexWidth) : file.rowStart(near: offset)
+        let shown = rows.first.map(\.offset) ?? self.offset
+        let end = rows.last?.next ?? shown
+        // Left where it is if it's already on screen, so stepping through close matches doesn't jump.
+        if offset < shown || offset >= end {
+            self.offset = isHex ? start : file.start(rowsBefore: start, count: 2, columns: columns)
+            if self.offset > start { self.offset = start }
+        }
+        reload()
+        NSAccessibility.post(element: self, notification: .valueChanged)
+    }
+
     private func reload() {
         guard let file else { return }
         // A file can shrink under the view.
@@ -240,6 +309,7 @@ final class PagedTextView: NSView {
         scroller.knobProportion = CGFloat(max(Double(shown) / Double(max(file.size, 1)), 0.02))
         scroller.doubleValue = last > 0 ? Double(offset) / Double(last) : 0
         needsDisplay = true
+        onScroll(offset)
     }
 
     private func move(by count: Int) {
@@ -276,8 +346,28 @@ final class PagedTextView: NSView {
         let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: Palette.ink]
         for (index, row) in rows.enumerated() {
             let point = NSPoint(x: Self.inset, y: Self.inset + CGFloat(index) * Self.rowHeight)
+            if let hit, hit.offset >= row.offset, hit.offset < row.next { drawHit(hit, in: row, at: point) }
             (row.text as NSString).draw(at: point, withAttributes: attributes)
         }
+    }
+
+    /// A band behind the match, in the cursor's colour, since a match is where the eye should go.
+    private func drawHit(_ hit: (offset: Int64, length: Int), in row: PagedFile.Row, at point: NSPoint) {
+        guard let file else { return }
+        let column: Int
+        let width: Int
+        if isHex {
+            let index = Int(hit.offset - row.offset)
+            column = 14 + index * 3 + index / 8
+            width = min(hit.length, hexWidth - index) * 3 - 1
+        } else {
+            // Characters before the match, counted as the row draws them, so wide tabs line up.
+            column = PagedFile.displayWidth(file, from: row.offset, to: hit.offset)
+            width = PagedFile.displayWidth(file, from: hit.offset, to: hit.offset + Int64(hit.length))
+        }
+        let rect = NSRect(x: point.x + CGFloat(column) * Self.charWidth - 1, y: point.y, width: CGFloat(max(width, 1)) * Self.charWidth + 2, height: Self.rowHeight - 3)
+        Palette.cursor.withAlphaComponent(0.35).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -302,7 +392,13 @@ final class PagedTextView: NSView {
         case 48: onLeave()
         case 53, 99: onClose()
         default:
-            if event.charactersIgnoringModifiers?.lowercased() == "h", event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
+            let plain = event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+            let key = event.charactersIgnoringModifiers
+            if plain, key == "/" {
+                onFind()
+            } else if plain, key?.lowercased() == "n" {
+                onFindNext(event.modifierFlags.contains(.shift))
+            } else if key?.lowercased() == "h", plain {
                 onToggle()
             } else if !event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
                 super.keyDown(with: event)

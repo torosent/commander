@@ -319,3 +319,101 @@ import Testing
         #expect(viewer.title == "other")
     }
 }
+
+@MainActor
+@Suite struct ChecksumTests {
+    @Test func matchesShasum() throws {
+        let temp = try TempFolder()
+        let file = temp.url.appending(path: "hello.txt")
+        try Data("hello\n".utf8).write(to: file)
+        #expect(Checksum.sha256(file, control: JobControl()) == "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03")
+        let empty = try temp.file("empty", bytes: 0)
+        #expect(Checksum.sha256(empty, control: JobControl()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    }
+
+    @Test func theReportOpensInTheViewer() async throws {
+        let temp = try TempFolder()
+        let folder = try temp.folder("a")
+        try Data("hello\n".utf8).write(to: folder.appending(path: "hello.txt"))
+        let app = Workspace(left: folder, right: try temp.folder("b"))
+        app.panels[0].refresh()
+        await app.panels[0].loaded()
+        app.panels[0].setCursor(1)
+        app.checksum()
+        await app.commandDone()
+        let viewer = try #require(app.viewer)
+        let row = viewer.file?.rows(from: 0, count: 1, columns: 200).first?.text
+        #expect(row == "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  hello.txt")
+        #expect(app.runningCommand == nil)
+    }
+}
+
+@MainActor
+@Suite struct ViewerSearchTests {
+    @Test func findsForwardBackwardAndWraps() throws {
+        let temp = try TempFolder()
+        let url = temp.url.appending(path: "log.txt")
+        try Data("one Error two\nthree error\nfour".utf8).write(to: url)
+        let file = try PagedFile(url)
+        #expect(file.find("ERROR", from: 0) == 4)
+        #expect(file.find("error", from: 5) == 20)
+        #expect(file.find("error", from: 21) == 4)
+        #expect(file.find("error", from: 20, backward: true) == 4)
+        #expect(file.find("error", from: 4, backward: true) == 20)
+        #expect(file.find("missing", from: 0) == nil)
+    }
+
+    @Test func findsAcrossABlockEdgeInAHugeFile() throws {
+        let temp = try TempFolder()
+        let url = temp.url.appending(path: "big")
+        var bytes = Data(repeating: 46, count: 1024 * 1024 - 2)
+        bytes.append(Data("needle".utf8))
+        bytes.append(Data(repeating: 46, count: 3 * 1024 * 1024))
+        bytes.append(Data("needle".utf8))
+        try bytes.write(to: url)
+        let file = try PagedFile(url)
+        let first = Int64(1024 * 1024 - 2)
+        #expect(file.find("needle", from: 0) == first)
+        let second = first + 6 + 3 * 1024 * 1024
+        #expect(file.find("needle", from: first + 1) == second)
+        #expect(file.find("needle", from: Int64(bytes.count), backward: true) == second)
+        #expect(file.find("needle", from: second, backward: true) == first)
+    }
+
+    @Test func theViewerStepsThroughMatches() async throws {
+        let temp = try TempFolder()
+        let url = temp.url.appending(path: "log.txt")
+        try Data("a x b x".utf8).write(to: url)
+        let viewer = Viewer()
+        viewer.pin(url, title: "log", cursor: nil)
+        viewer.searchText = "x"
+        viewer.findNext()
+        await viewer.searched()
+        #expect(viewer.hit == 2)
+        viewer.findNext()
+        await viewer.searched()
+        #expect(viewer.hit == 6)
+        viewer.findNext()
+        await viewer.searched()
+        #expect(viewer.hit == 2)
+        #expect(viewer.searchNotice == "Went round to the start.")
+        viewer.searchText = "zzz"
+        viewer.findNext()
+        await viewer.searched()
+        #expect(viewer.searchNotice == "Not found.")
+    }
+}
+
+@Suite struct ViewerSearchSpeedTests {
+    /// A match on every byte used to copy the block once per match going backward.
+    @Test(.timeLimit(.minutes(1))) func backwardThroughDenseMatchesIsQuick() throws {
+        let temp = try TempFolder()
+        let url = temp.url.appending(path: "dense")
+        try Data(repeating: 101, count: 4 * 1024 * 1024).write(to: url)
+        let file = try PagedFile(url)
+        let start = ContinuousClock.now
+        #expect(file.find("e", from: Int64(4 * 1024 * 1024 - 1), backward: true) == Int64(4 * 1024 * 1024 - 2))
+        #expect(file.find("e", from: 0, backward: true) == Int64(4 * 1024 * 1024 - 1))
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+}
