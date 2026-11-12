@@ -43,7 +43,7 @@ import Testing
         let titles = Set(app.commands.map(\.title))
         for title in [
             "View Beside", "Edit", "Copy to Other Panel", "Move to Other Panel", "New Folder", "Move to Trash",
-            "Rename", "Undo Rename", "Show Actions", "Go to Path", "Open Terminal Here", "Copy Path",
+            "Rename", "Undo", "Show Actions", "Go to Path", "Open Terminal Here", "Copy Path",
             "Go to Command Line", "Show Hidden Files", "Mark All", "Next Tab", "Sort by Modified",
         ] {
             #expect(titles.contains(title), "\(title)")
@@ -265,5 +265,68 @@ import Testing
         let app = try await setup(temp)
         app.runCommandLine("   ")
         #expect(app.runningCommand == nil)
+    }
+}
+
+@MainActor
+@Suite struct VolumeTests {
+    @Test func ejectingMovesPanelsOffTheVolumeFirst() async throws {
+        let image = try DiskImage(format: "APFS")
+        let temp = try TempFolder()
+        let app = Workspace(left: image.mount, right: try temp.folder("b"))
+        var ejected: [URL] = []
+        app.desktop.eject = { volume in
+            ejected.append(volume)
+            return nil
+        }
+        let volume = try #require(app.volume(of: image.mount))
+        app.eject()
+        for _ in 0..<100 where ejected.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(ejected.map(\.path) == [volume.path])
+        #expect(app.panels[0].location == FileManager.default.homeDirectoryForCurrentUser)
+        #expect(app.panels[1].location.lastPathComponent == "b")
+    }
+
+    @Test func aFailedEjectPutsThePanelsBack() async throws {
+        let image = try DiskImage(format: "APFS")
+        let temp = try TempFolder()
+        let app = Workspace(left: image.mount, right: try temp.folder("b"))
+        var asked = false
+        app.desktop.eject = { _ in
+            asked = true
+            return "In use."
+        }
+        app.eject()
+        for _ in 0..<100 where app.message != "In use." { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(asked)
+        #expect(app.panels[0].location == image.mount)
+    }
+
+    @Test func theStartupDiskIsntEjected() throws {
+        let app = Workspace(left: URL(filePath: "/Applications"), right: URL(filePath: "/"))
+        var asked = false
+        app.desktop.eject = { _ in
+            asked = true
+            return nil
+        }
+        app.eject()
+        #expect(!asked)
+        #expect(app.volume(of: URL(filePath: "/Applications")) == nil)
+    }
+
+    @Test func aServerAddressMountsAndOpens() async throws {
+        let temp = try TempFolder()
+        let share = try temp.folder("share")
+        let app = Workspace(left: try temp.folder("a"), right: try temp.folder("b"))
+        var asked: URL?
+        app.desktop.mount = { server in
+            asked = server
+            return .success(share)
+        }
+        #expect(await app.goTo(path: "smb://nas.local/share") == nil)
+        #expect(asked?.host == "nas.local")
+        #expect(app.active.location == share)
+        #expect(await app.goTo(path: "javascript://x") != nil)
+        #expect(await app.goTo(path: "smb://") != nil)
     }
 }

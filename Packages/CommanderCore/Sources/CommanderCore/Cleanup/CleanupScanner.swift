@@ -194,11 +194,16 @@ public struct CleanupScanner: Sendable {
 
     // MARK: Trash
 
-    /// What's in the home folder's Trash now. Emptying it removes exactly these.
-    public func trashContents() -> [FileEntry] {
-        let trash = home.appending(path: ".Trash", directoryHint: .isDirectory)
-        let urls = (try? FileManager.default.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil)) ?? []
-        return urls.filter { $0.lastPathComponent != ".DS_Store" }.compactMap(LocalSource.entry)
+    /// What's in the Trash now: the home folder's, and this user's on each other volume, which is where
+    /// files trashed there go. Emptying it removes exactly these.
+    public func trashContents(volumes: [URL] = []) -> [FileEntry] {
+        let trashes = [home.appending(path: ".Trash", directoryHint: .isDirectory)] + volumes.filter { $0.path != "/" }.map {
+            $0.appending(path: ".Trashes/\(getuid())", directoryHint: .isDirectory)
+        }
+        return trashes.flatMap { trash in
+            let urls = (try? FileManager.default.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil)) ?? []
+            return urls.filter { $0.lastPathComponent != ".DS_Store" }.compactMap(LocalSource.entry)
+        }
     }
 
     public func size(of entries: [FileEntry]) -> Int64 {

@@ -942,7 +942,7 @@ private let rarBase64 = "UmFyIRoHAM+QcwAADQAAAAAAAADhBHQAgCoACgAAAAoAAAADXVXQFwA
         #expect(opened?.lastPathComponent == "a")
     }
 
-    @Test func theViewerExplainsFilesInsideAnArchive() async throws {
+    @Test func theViewerShowsAFileInsideAnArchive() async throws {
         let temp = try TempFolder()
         let (app, left, _) = try await setup(temp)
         _ = try await zip(temp)
@@ -950,7 +950,24 @@ private let rarBase64 = "UmFyIRoHAM+QcwAADQAAAAAAAADhBHQAgCoACgAAAAoAAAADXVXQFwA
         await enter(left, "bundle.zip")
         left.setCursor(2)
         app.toggleViewer()
-        #expect(app.viewer?.notice == "Copy this file out of the archive to view it.")
+        let viewer = try #require(app.viewer)
+        await viewer.loaded()
+        #expect(viewer.notice == nil)
+        #expect(viewer.file?.rows(from: 0, count: 1, columns: 80).first?.text == "top")
+        // A second look comes from the copy already made.
+        let entry = try #require(left.cursorEntry)
+        #expect(ArchivePeek.shared.cached(entry) == viewer.url)
+    }
+
+    @Test func aHugeFileInsideIsntUnpackedJustToView() async throws {
+        let temp = try TempFolder()
+        let archive = try temp.file("big.zip", bytes: 10)
+        let entry = FileEntry(url: archive.appending(path: "movie.mov"), fileName: "movie.mov", size: ArchivePeek.limit + 1, modified: nil, isDirectory: false)
+        guard case .failure(let failure) = await ArchivePeek.shared.local(entry) else {
+            Issue.record("A file over the limit was unpacked")
+            return
+        }
+        #expect(failure.message.contains("too large"))
     }
 
     @Test func aFileInsideCanBeOpened() async throws {
@@ -965,5 +982,114 @@ private let rarBase64 = "UmFyIRoHAM+QcwAADQAAAAAAAADhBHQAgCoACgAAAAoAAAADXVXQFwA
         left.openCursor()
         for _ in 0..<200 where opened == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(try text(try #require(opened)) == "top")
+    }
+}
+
+@Suite(.serialized) struct ArchivePasswordTests {
+    /// A ZIP locked with a password by the system's own `zip`.
+    private func locked(_ temp: TempFolder) throws -> URL {
+        try Data("secret text".utf8).write(to: temp.url.appending(path: "plain.txt"))
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/zip")
+        process.currentDirectoryURL = temp.url
+        process.arguments = ["-q", "-P", "hunter2", "locked.zip", "plain.txt"]
+        try process.run()
+        process.waitUntilExit()
+        try FileManager.default.removeItem(at: temp.url.appending(path: "plain.txt"))
+        return temp.url.appending(path: "locked.zip")
+    }
+
+    @Test func extractingNeedsTheRightPassword() throws {
+        let temp = try TempFolder()
+        let archive = try locked(temp)
+        defer { ArchivePasswords.forget(archive) }
+        let out = try temp.folder("out")
+        let target = out.appending(path: "plain.txt")
+        #expect(throws: OperationError.self) {
+            try ArchiveExtractor().extract(archive, inner: ["plain.txt"], to: target, conflict: .skip)
+        }
+        #expect(!FileNames.exists(target))
+        ArchivePasswords.set("wrong", for: archive)
+        #expect(throws: OperationError.self) {
+            try ArchiveExtractor().extract(archive, inner: ["plain.txt"], to: target, conflict: .skip)
+        }
+        #expect(!FileNames.exists(target))
+        ArchivePasswords.set("hunter2", for: archive)
+        _ = try ArchiveExtractor().extract(archive, inner: ["plain.txt"], to: target, conflict: .skip)
+        #expect(try String(contentsOf: target, encoding: .utf8) == "secret text")
+    }
+
+    @MainActor
+    @Test func thePasswordIsAskedForInTheStatusBar() async throws {
+        let temp = try TempFolder()
+        let archive = try locked(temp)
+        defer { ArchivePasswords.forget(archive) }
+        let app = Workspace(left: temp.url, right: try temp.folder("out"))
+        app.panels[0].refresh()
+        await app.panels[0].loaded()
+        app.panels[0].setCursor(app.panels[0].rows.firstIndex { $0.fileName == "locked.zip" } ?? 0)
+        app.beginPassword()
+        #expect(app.passwordArchive?.lastPathComponent == "locked.zip")
+        #expect(app.isTyping)
+        app.setPassword("hunter2")
+        #expect(app.passwordArchive == nil)
+        #expect(ArchivePasswords.password(for: archive) == "hunter2")
+    }
+}
+
+@Suite struct ArchiveAttributeTests {
+    private func tagged(_ temp: TempFolder) throws -> URL {
+        let folder = try temp.folder("src/kept")
+        let file = try temp.file("src/kept/note.txt", bytes: 20)
+        #expect(setxattr(file.path, "dev.commander.test", "hello", 5, 0, 0) == 0)
+        let fork = [UInt8](repeating: 7, count: 300)
+        #expect(setxattr(file.path, "com.apple.ResourceFork", fork, fork.count, 0, 0) == 0)
+        return folder
+    }
+
+    private func value(_ name: String, of url: URL) -> [UInt8]? {
+        let size = getxattr(url.path, name, nil, 0, 0, 0)
+        guard size >= 0 else { return nil }
+        var value = [UInt8](repeating: 0, count: size)
+        getxattr(url.path, name, &value, size, 0, 0)
+        return value
+    }
+
+    @Test(arguments: [ArchiveFormat.zip, .tarGz])
+    func attributesAndResourceForksComeBack(_ format: ArchiveFormat) throws {
+        let temp = try TempFolder()
+        let folder = try tagged(temp)
+        let archive = temp.url.appending(path: "out.\(format.ext)")
+        let report = try ArchiveWriter().compress([folder], to: archive, format: format)
+        #expect(report.failures.isEmpty)
+        // The listing shows the files only, not Archive Utility's store.
+        let index = try ArchiveIndex(archive)
+        #expect(index.entries(in: [], of: archive)?.map(\.fileName) == ["kept"])
+        let out = try temp.folder("out")
+        let unpacked = try ArchiveExtractor().extract(archive, to: out.appending(path: "whole"), conflict: .skip)
+        #expect(unpacked.failures.isEmpty, "\(unpacked.failures)")
+        let note = out.appending(path: "whole/kept/note.txt")
+        #expect(value("dev.commander.test", of: note) == Array("hello".utf8))
+        #expect(value("com.apple.ResourceFork", of: note)?.count == 300)
+        #expect((try? Data(contentsOf: note))?.count == 20)
+        #expect(!FileNames.exists(out.appending(path: "whole/__MACOSX")))
+        // Taking out one item finds its attributes too.
+        let single = out.appending(path: "single.txt")
+        _ = try ArchiveExtractor().extract(archive, inner: ["kept", "note.txt"], to: single, conflict: .skip)
+        #expect(value("dev.commander.test", of: single) == Array("hello".utf8))
+    }
+
+    @Test func archiveUtilityReadsTheZipsAttributes() throws {
+        let temp = try TempFolder()
+        let folder = try tagged(temp)
+        let archive = temp.url.appending(path: "out.zip")
+        _ = try ArchiveWriter().compress([folder], to: archive, format: .zip)
+        let out = try temp.folder("ditto")
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", archive.path, out.path]
+        try process.run()
+        process.waitUntilExit()
+        #expect(value("dev.commander.test", of: out.appending(path: "kept/note.txt")) == Array("hello".utf8))
     }
 }

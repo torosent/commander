@@ -12,6 +12,8 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
     public var isSymlink: Bool
     public var isHidden: Bool
     public var isParent: Bool
+    /// Set only in iCloud folders, so other listings read nothing extra.
+    public var cloud: CloudState?
 
     public var id: URL { url }
 
@@ -28,6 +30,7 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
         self.isSymlink = isSymlink
         self.isHidden = isHidden
         isParent = false
+        cloud = nil
     }
 
     /// The ".." row. Its URL is the parent folder.

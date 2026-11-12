@@ -33,6 +33,8 @@ struct ArchiveIndex: Sendable {
             count += 1
             // An unsafe path never shows, so what's listed is what can be extracted.
             guard let parts = ArchivePath.safe(header.path), let name = parts.last else { continue }
+            // Archive Utility's store of attributes, which come back with the files they belong to.
+            if parts.first == "__MACOSX" { continue }
             var folder = ""
             // Plenty of archives never list their folders, only the files in them.
             for part in parts.dropLast() {

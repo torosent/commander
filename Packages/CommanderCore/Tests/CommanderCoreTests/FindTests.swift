@@ -65,6 +65,38 @@ private func find(
         #expect(find(temp.url, name: "*.md", contains: "needle").found.names == ["a.md"])
     }
 
+    @Test func accentedContentIsFoundInEitherUnicodeForm() throws {
+        let temp = try TempFolder()
+        try Data("Ein Café in Köln".decomposedStringWithCanonicalMapping.utf8).write(to: temp.url.appending(path: "nfd.txt"))
+        try Data("ÜBER ALLES".utf8).write(to: temp.url.appending(path: "upper.txt"))
+        try Data("cafe".utf8).write(to: temp.url.appending(path: "plain.txt"))
+        #expect(find(temp.url, contains: "café").found.names == ["nfd.txt"])
+        #expect(find(temp.url, contains: "über").found.names == ["upper.txt"])
+    }
+
+    @Test func utf16ContentIsFound() throws {
+        let temp = try TempFolder()
+        try "Größe: 12".write(to: temp.url.appending(path: "le.txt"), atomically: false, encoding: .utf16LittleEndian)
+        try "größe".write(to: temp.url.appending(path: "be.txt"), atomically: false, encoding: .utf16BigEndian)
+        #expect(find(temp.url, contains: "GRÖSSE").found.names.isEmpty)
+        #expect(find(temp.url, contains: "größe").found.names == ["be.txt", "le.txt"])
+    }
+
+    /// After a hidden file, the enumerator used to skip the next folder's contents.
+    @Test func aHiddenFileDoesntHideTheNextFolder() throws {
+        let temp = try TempFolder()
+        for index in 0..<20 { try temp.file(".hidden\(index)") }
+        try temp.file("sub/deeper/two.txt")
+        try temp.file("other/three.txt")
+        #expect(find(temp.url, name: "*.txt").found.names == ["three.txt", "two.txt"])
+    }
+
+    @Test func utf16TextWithoutNulsIsStillFound() throws {
+        let temp = try TempFolder()
+        try "中文文件".write(to: temp.url.appending(path: "cjk.txt"), atomically: false, encoding: .utf16LittleEndian)
+        #expect(find(temp.url, contains: "文件").found.names == ["cjk.txt"])
+    }
+
     @Test func contentIsFoundAcrossABlockEdge() throws {
         let temp = try TempFolder()
         var bytes = Data(repeating: 46, count: 1024 * 1024 - 3)
@@ -284,6 +316,21 @@ private func find(
         await session.finished()
         await app.active.loaded()
         return session
+    }
+
+    @Test func allFilesBelowListsTheWholeTreeFlat() async throws {
+        let temp = try TempFolder()
+        try temp.file("a/one.md")
+        try temp.file("a/sub/deeper/two.txt")
+        try temp.file("a/.hidden")
+        let app = try await setup(temp)
+        app.showAllFiles()
+        let session = try #require(app.find)
+        await session.finished()
+        await app.active.loaded()
+        #expect(app.active.tab.title == "All in a")
+        #expect(app.active.rows.map(\.fileName).sorted() == ["deeper", "one.md", "sub", "two.txt"])
+        #expect(!app.isFindBarOpen)
     }
 
     @Test func aSearchOpensATabAndCancellingTakesItAway() async throws {
@@ -760,3 +807,4 @@ private func find(
         #expect(!stop.isEnabled)
     }
 }
+

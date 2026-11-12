@@ -153,3 +153,15 @@ private func suggestions(_ home: TempFolder) -> [CleanupItem] {
         #expect(left == [late.lastPathComponent])
     }
 }
+
+@Suite struct VolumeTrashTests {
+    @Test func theTrashIncludesThisUsersTrashOnOtherVolumes() throws {
+        let home = try TempFolder()
+        let volume = try TempFolder()
+        try home.file(".Trash/old.txt", bytes: 5)
+        try volume.file(".Trashes/\(getuid())/there.txt", bytes: 5)
+        try volume.file(".Trashes/0/someone-else.txt", bytes: 5)
+        let names = CleanupScanner(home: home.url).trashContents(volumes: [volume.url, URL(filePath: "/")]).map(\.fileName).sorted()
+        #expect(names == ["old.txt", "there.txt"])
+    }
+}

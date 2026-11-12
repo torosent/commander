@@ -101,8 +101,25 @@ struct FileTable: NSViewRepresentable {
             table.onPaste = { view.workspace.paste(Pasteboard.fileURLs(), move: false) }
             table.onMenu = { [weak table] row in table.flatMap { view.menu(row: row, in: $0) } }
             table.dragURLs = { row in view.dragURLs(row: row) }
-            table.quickLookURL = { [panel = view.workspace.panels[view.index]] in
-                panel.isInsideArchive ? nil : panel.cursorEntry.flatMap { $0.isParent ? nil : $0.url }
+            table.quickLookURL = { [weak table, panel = view.workspace.panels[view.index]] in
+                guard let entry = panel.cursorEntry, !entry.isParent else { return nil }
+                guard panel.isInsideArchive else { return entry.url }
+                // Quick Look needs a real file, so one in an archive is unpacked first and shown when ready.
+                if let copy = ArchivePeek.shared.cached(entry) { return copy }
+                if !entry.isDirectory {
+                    Task {
+                        // Only a copy that's ready reloads Quick Look. A failure reloading it would ask again, forever.
+                        if case .failure(let failure) = await ArchivePeek.shared.local(entry) {
+                            if table?.wantsQuickLook == true {
+                                table?.wantsQuickLook = false
+                                view.workspace.say(failure.message)
+                            }
+                        } else {
+                            table?.quickLookReady()
+                        }
+                    }
+                }
+                return nil
             }
             isMarked = { [panel = view.workspace.panels[view.index]] in panel.isMarked($0) }
             table.setAccessibilityLabel("\(view.workspace.panels[view.index].tab.title) files")
@@ -367,7 +384,8 @@ struct FileTable: NSViewRepresentable {
             }
         case 99:
             if shifted { QuickLook.toggle() } else { workspace.toggleViewer() }
-        case 118: workspace.edit()
+        case 118:
+            if shifted { panel.beginNewFile() } else { workspace.edit() }
         case 96: workspace.begin(.copy)
         case 97:
             if shifted { panel.beginRename() } else { workspace.begin(.move) }
@@ -463,6 +481,10 @@ extension FileTable {
         }
         guard !panel.isInsideArchive else { return menu }
         menu.add("Copy") { workspace.copyFiles(entries, in: panel) }
+        menu.addItem(NSSharingServicePicker(items: entries.map(\.url)).standardShareMenuItem)
+        menu.add("Get Info", action: workspace.beginInfo)
+        if entries.contains(where: { $0.cloud == .inCloud }) { menu.add("Download Now") { workspace.download() } }
+        if entries.contains(where: { $0.cloud == .downloaded }) { menu.add("Remove Download") { workspace.download(evict: true) } }
         guard !panel.isResults else { return menu }
         if isMany {
             menu.add("Multi-Rename", action: workspace.beginRename)
@@ -589,6 +611,8 @@ final class KeyTable: NSTableView {
     var dragURLs: (Int) -> [URL] = { _ in [] }
     private var wantsFocus = false
     private var dragStart: (row: Int, event: NSEvent)?
+    /// Asked for while a file was still being unpacked from an archive, and opened when it's ready.
+    var wantsQuickLook = false
 
     func takeFocus() {
         wantsFocus = window == nil
@@ -669,6 +693,13 @@ final class KeyTable: NSTableView {
         onMenu(row(at: convert(event.locationInWindow, from: nil)))
     }
 
+    /// Shows the share picker under the cursor's row, for the keyboard.
+    func share(_ urls: [URL]) {
+        let row = max(selectedRow, 0)
+        let picker = NSSharingServicePicker(items: urls)
+        picker.show(relativeTo: rect(ofRow: row).insetBy(dx: 40, dy: 0), of: self, preferredEdge: .maxY)
+    }
+
     @objc func showActions(_ sender: Any?) {
         guard let menu = onMenu(selectedRow) else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: 40, y: rect(ofRow: selectedRow).maxY), in: self)
@@ -698,6 +729,18 @@ extension KeyTable: @preconcurrency QLPreviewPanelDataSource, @preconcurrency QL
             panel.orderOut(nil)
         } else if quickLookURL() != nil {
             panel.makeKeyAndOrderFront(nil)
+        } else {
+            // Being unpacked from an archive, so it opens once that's done.
+            wantsQuickLook = true
+        }
+    }
+
+    func quickLookReady() {
+        if wantsQuickLook, quickLookURL() != nil {
+            wantsQuickLook = false
+            QLPreviewPanel.shared()?.makeKeyAndOrderFront(nil)
+        } else {
+            refreshQuickLook()
         }
     }
 
@@ -900,7 +943,10 @@ private final class FileCell: NSView {
         case .ext:
             label.lineBreakMode = isResults ? .byTruncatingHead : .byTruncatingTail
             label.stringValue = isResults ? Places.folderText(of: entry.url) : entry.ext
-        case .size: label.stringValue = entry.size.map(FileSize.format) ?? ""
+        case .size:
+            let size = entry.size.map(FileSize.format) ?? ""
+            // Not on this Mac, so opening it means a download.
+            label.stringValue = entry.cloud == .inCloud ? "☁︎ " + size : entry.cloud == .downloading ? "↓ " + size : size
         case .modified: label.stringValue = entry.modified.map(RowFormat.date) ?? ""
         }
     }
@@ -915,6 +961,8 @@ private final class FileCell: NSView {
             parts.append("folder")
         }
         if entry.isHidden { parts.append("hidden") }
+        if entry.cloud == .inCloud { parts.append("in iCloud, not downloaded") }
+        if entry.cloud == .downloading { parts.append("downloading") }
         if let tag { parts.append(tag) }
         return parts.joined(separator: ", ")
     }

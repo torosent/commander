@@ -28,6 +28,7 @@ struct ContentView: View {
         }
         .overlay {
             if workspace.isPaletteOpen { CommandPalette(workspace: workspace) }
+            if let session = workspace.infoSession { InfoView(workspace: workspace, session: session) }
         }
         .font(Theme.body)
         .foregroundStyle(Theme.ink)
@@ -128,6 +129,8 @@ private struct StatusBar: View {
                 OperationBar(workspace: workspace, pending: pending)
             } else if let session = workspace.cleanupSession, workspace.jobs.current == nil {
                 CleanupBar(workspace: workspace, session: session)
+            } else if let archive = workspace.passwordArchive {
+                PasswordBar(workspace: workspace, archive: archive)
             } else if workspace.isGoingToPath {
                 GoToBar(workspace: workspace)
             } else if let bar = workspace.patternBar {
@@ -521,6 +524,33 @@ private struct FindBar: View {
     }
 }
 
+/// The password for an archive. A secure field, and kept only in memory once entered.
+private struct PasswordBar: View {
+    let workspace: Workspace
+    let archive: URL
+
+    @State private var password = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "key").foregroundStyle(Theme.ink).accessibilityHidden(true)
+            Text("Password for \(archive.lastPathComponent)").fontWeight(.semibold).foregroundStyle(Theme.ink).lineLimit(1)
+            SecureField("Password", text: $password)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 220)
+                .focused($isFocused)
+                .onSubmit { workspace.setPassword(password) }
+                .onExitCommand(perform: workspace.cancelPassword)
+            Text("Kept until Commander quits").lineLimit(1)
+            Spacer()
+            Button("Cancel", action: workspace.cancelPassword)
+            Button("Use Password  ↩") { workspace.setPassword(password) }
+        }
+        .onAppear { DispatchQueue.main.async { isFocused = true } }
+    }
+}
+
 /// An inline bar in place of a dialog, so both panels stay visible.
 private struct GoToBar: View {
     let workspace: Workspace
@@ -533,7 +563,7 @@ private struct GoToBar: View {
         HStack(spacing: 12) {
             Image(systemName: "folder").foregroundStyle(Theme.ink)
             Text("Go to").fontWeight(.semibold).foregroundStyle(Theme.ink)
-            TextField("Path", text: $path, prompt: Text("~/projects"))
+            TextField("Path or server address", text: $path, prompt: Text("~/projects or smb://server/share"))
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
                 .frame(width: 340)
@@ -548,10 +578,14 @@ private struct GoToBar: View {
             Button("Cancel", action: close)
             Button("Go", action: go)
         }
-        .onAppear { isFocused = true }
+        .onAppear {
+            path = workspace.goToStart
+            isFocused = true
+        }
     }
 
     private func go() {
+        if path.contains("://") { problem = "Connecting…" }
         Task {
             if let problem = await workspace.goTo(path: path) {
                 self.problem = problem

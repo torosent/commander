@@ -29,9 +29,13 @@ public final class CleanupSession {
     @ObservationIgnored private var measureControl = JobControl()
     @ObservationIgnored private var measureTask: Task<Void, Never>?
 
-    init(here: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    /// Other volumes, whose Trash is emptied along with the home folder's.
+    public let volumes: [URL]
+
+    init(here: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser, volumes: [URL] = []) {
         self.here = here
         self.home = home
+        self.volumes = volumes
         scan(measuring: true)
     }
 
@@ -113,12 +117,12 @@ public final class CleanupSession {
         let control = JobControl()
         self.control = control
         isScanning = true
-        let home = home
+        let (home, volumes) = (home, volumes)
         let isFirst = suggestions.isEmpty && largest.isEmpty
         task = Task {
             let scanner = CleanupScanner(home: home, control: control)
             let (found, trash, trashSize) = await Task.detached(priority: .userInitiated) {
-                let trash = scanner.trashContents()
+                let trash = scanner.trashContents(volumes: volumes)
                 return (scanner.suggestions(), trash, scanner.size(of: trash))
             }.value
             guard control === self.control else { return }
