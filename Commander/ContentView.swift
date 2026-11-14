@@ -129,6 +129,10 @@ private struct StatusBar: View {
                 OperationBar(workspace: workspace, pending: pending)
             } else if let session = workspace.cleanupSession, workspace.jobs.current == nil {
                 CleanupBar(workspace: workspace, session: session)
+            } else if let bar = workspace.bookmarkBar {
+                BookmarksBar(workspace: workspace, bar: bar)
+            } else if let panel = workspace.filterPanel {
+                FilterBar(workspace: workspace, panel: panel)
             } else if let archive = workspace.passwordArchive {
                 PasswordBar(workspace: workspace, archive: archive)
             } else if workspace.isGoingToPath {
@@ -521,6 +525,116 @@ private struct FindBar: View {
                 .opacity(0)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+/// Shows only the rows that match, as you type. Return keeps the filter, and Esc drops it.
+private struct FilterBar: View {
+    let workspace: Workspace
+    let panel: Panel
+
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "line.3.horizontal.decrease").foregroundStyle(Theme.ink).accessibilityHidden(true)
+            Text("Filter").fontWeight(.semibold).foregroundStyle(Theme.ink)
+            TextField("Filter", text: $text, prompt: Text("*.md or part of a name"))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .frame(width: 240)
+                .focused($isFocused)
+                .onChange(of: text) { _, text in workspace.updateFilter(text) }
+                .onSubmit(workspace.keepFilter)
+                .onExitCommand(perform: workspace.cancelFilter)
+            Text("\(panel.shownCount.formatted()) of \(panel.visibleCount.formatted()) shown")
+            Spacer()
+            Button("Clear", action: workspace.cancelFilter)
+            Button("Keep  ↩", action: workspace.keepFilter)
+        }
+        .onAppear {
+            text = panel.tab.filter
+            DispatchQueue.main.async { isFocused = true }
+        }
+    }
+}
+
+/// Folders to jump to. Digits go straight there, A adds this folder and X removes the chosen one.
+private struct BookmarksBar: View {
+    let workspace: Workspace
+    let bar: BookmarkBar
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "bookmark").foregroundStyle(Theme.ink).accessibilityHidden(true)
+            Text("Bookmarks").fontWeight(.semibold).foregroundStyle(Theme.ink)
+            if workspace.bookmarks.isEmpty {
+                Text("None yet. Press A to bookmark this folder.")
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(workspace.bookmarks.enumerated()), id: \.offset) { index, url in
+                            chip(index, url)
+                        }
+                    }
+                }
+                .scrollIndicators(.never)
+            }
+            Spacer(minLength: 8)
+            Text("1–9 go · A add · X remove").lineLimit(1).fixedSize()
+            Button("Done  esc", action: workspace.closeBookmarks)
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .onKeyPress(phases: .down, action: handle)
+        .onAppear { DispatchQueue.main.async { isFocused = true } }
+        .onChange(of: bar.chosen) { _, chosen in
+            if workspace.bookmarks.indices.contains(chosen) { Announcement.say(label(chosen, workspace.bookmarks[chosen])) }
+        }
+    }
+
+    private func chip(_ index: Int, _ url: URL) -> some View {
+        let isChosen = index == bar.chosen
+        let isMissing = bar.missing.contains(url.path)
+        return Button { workspace.goToBookmark(index) } label: {
+            Text(index < 9 ? "\(index + 1)  \(url.lastPathComponent)" : url.lastPathComponent)
+                .lineLimit(1)
+                .foregroundStyle(isChosen ? Color(nsColor: Palette.cursorInk) : isMissing ? Theme.dim : Theme.ink)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(isChosen ? Theme.cursor : .clear, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .help((url.path as NSString).abbreviatingWithTildeInPath)
+        .accessibilityLabel(label(index, url))
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    private func label(_ index: Int, _ url: URL) -> String {
+        "\(url.lastPathComponent), \(url.path)" + (bar.missing.contains(url.path) ? ", not there now" : "")
+    }
+
+    private func handle(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        switch press.key {
+        case .leftArrow, .upArrow: workspace.stepBookmark(by: -1)
+        case .rightArrow, .downArrow: workspace.stepBookmark(by: 1)
+        case .return: workspace.goToBookmark(bar.chosen)
+        case .escape: workspace.closeBookmarks()
+        default:
+            switch press.characters.lowercased() {
+            case "a": workspace.addBookmark()
+            case "x": workspace.removeBookmark()
+            case let digit where digit.count == 1 && ("1"..."9").contains(digit):
+                workspace.goToBookmark(Int(digit)! - 1)
+            default: return .ignored
+            }
+        }
+        return .handled
     }
 }
 

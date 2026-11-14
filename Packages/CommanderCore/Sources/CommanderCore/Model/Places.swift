@@ -13,6 +13,13 @@ public struct Place: Identifiable, Hashable, Sendable {
     }
 }
 
+/// The bookmarks list in the status bar.
+public struct BookmarkBar: Equatable, Sendable {
+    public var chosen: Int
+    /// Folders found missing when the list opened, shown dimmed. Filled in a moment after it opens.
+    public var missing: Set<String>
+}
+
 public enum Places {
     public static func favorites(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [Place] {
         [Place(title: "Home", url: home)] + ["Desktop", "Documents", "Downloads"].map {

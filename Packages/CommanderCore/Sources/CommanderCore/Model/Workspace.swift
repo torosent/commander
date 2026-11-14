@@ -33,6 +33,12 @@ public final class Workspace {
     /// The two tabs about to be compared, while they're being chosen.
     public private(set) var compareChoice: CompareChoice?
     public private(set) var isPaletteOpen = false
+    /// The panel whose filter is being typed in the status bar.
+    public private(set) var filterPanel: Panel?
+    /// Folders to jump to, in the order added. Kept by the app between launches.
+    public private(set) var bookmarks: [URL] = []
+    /// The bookmarks list while it's open in the status bar.
+    public private(set) var bookmarkBar: BookmarkBar?
     /// The archive whose password is being typed in the status bar.
     public private(set) var passwordArchive: URL?
     /// The Get Info card, over the panels.
@@ -48,6 +54,8 @@ public final class Workspace {
 
     @ObservationIgnored public var openFile: @MainActor (URL) -> Void = { _ in }
     @ObservationIgnored public var desktop = Desktop()
+    @ObservationIgnored public var saveBookmarks: ([URL]) -> Void = { _ in }
+    @ObservationIgnored private var bookmarkCheck: Task<Void, Never>?
     /// The window's, handed over by the table.
     @ObservationIgnored public weak var undoManager: UndoManager?
     @ObservationIgnored private var process: Process?
@@ -101,7 +109,7 @@ public final class Workspace {
     /// True while a bar or an inline edit is open, which another bar shouldn't open on top of.
     /// The keys reach these even when `isTyping` holds the menus back.
     private var hasOpenField: Bool {
-        patternBar != nil || isGoingToPath || isFindBarOpen || compareChoice != nil || passwordArchive != nil || panels.contains { $0.edit != nil }
+        patternBar != nil || isGoingToPath || isFindBarOpen || compareChoice != nil || passwordArchive != nil || filterPanel != nil || bookmarkBar != nil || panels.contains { $0.edit != nil }
     }
 
     public var isFindBarOpen: Bool { find?.isBarOpen == true }
@@ -192,6 +200,8 @@ public final class Workspace {
     /// A preview means nothing once its folder has gone from the panel.
     func folderChanged(in panel: Panel) {
         if patternBar?.panel === panel { cancelPattern() }
+        // The filter went with the folder, so the bar typing it goes too.
+        if filterPanel === panel { keepFilter() }
         if let pending, pending.source === panel || pending.destination === panel { cancelOperation() }
         if renameSession?.panel === panel { cancelRename() }
         if compareSession != nil { closeCompare() }
@@ -594,7 +604,9 @@ public final class Workspace {
 
     /// Esc in a results tab: a running search stops first, and then the tab closes. Marks clear before either.
     public func escape(in panel: Panel) {
-        guard let id = panel.tab.results?.id, panel.tab.marked.isEmpty else { return panel.clearMarks() }
+        guard panel.tab.marked.isEmpty else { return panel.clearMarks() }
+        if !panel.tab.filter.isEmpty { return panel.setFilter("") }
+        guard let id = panel.tab.results?.id else { return }
         if find?.id == id, find?.isSearching == true {
             find?.stop()
         } else {
@@ -887,6 +899,116 @@ public final class Workspace {
         try? FileManager.default.removeItem(at: output)
     }
 
+    // MARK: Filter
+
+    public func beginFilter() {
+        guard !hasOpenField, pending == nil else { return }
+        filterPanel = active
+    }
+
+    public func updateFilter(_ text: String) {
+        filterPanel?.setFilter(text)
+    }
+
+    /// Return: the filter stays, and Esc in the panel ends it.
+    public func keepFilter() {
+        filterPanel = nil
+        returnFocus()
+    }
+
+    /// Esc in the bar: the filter goes with it.
+    public func cancelFilter() {
+        filterPanel?.setFilter("")
+        keepFilter()
+    }
+
+    // MARK: Bookmarks
+
+    /// Restores the saved list. Paths, so a folder that has gone still shows.
+    public func loadBookmarks(_ urls: [URL]) {
+        bookmarks = urls
+    }
+
+    public func beginBookmarks() {
+        guard !hasOpenField, pending == nil else { return }
+        bookmarkBar = BookmarkBar(chosen: 0, missing: [])
+        // Looked at once, off the main thread, as a bookmark on a sleeping server can take a while to answer.
+        let paths = bookmarks.map(\.path)
+        bookmarkCheck = Task {
+            let missing = await Task.detached(priority: .userInitiated) { Set(paths.filter { !FileManager.default.fileExists(atPath: $0) }) }.value
+            if !Task.isCancelled, bookmarkBar != nil { bookmarkBar?.missing = missing }
+        }
+    }
+
+    /// Waits for the open list's look at its folders. Used by tests.
+    public func bookmarksChecked() async {
+        await bookmarkCheck?.value
+    }
+
+    public func stepBookmark(by delta: Int) {
+        guard !bookmarks.isEmpty else { return }
+        bookmarkBar?.chosen = ((bookmarkBar?.chosen ?? 0) + delta + bookmarks.count) % bookmarks.count
+    }
+
+    public func closeBookmarks() {
+        bookmarkCheck?.cancel()
+        bookmarkBar = nil
+        returnFocus()
+    }
+
+    /// Goes to a bookmark, by its place in the list. One whose folder has gone says so and stays listed.
+    public func goToBookmark(_ index: Int) {
+        guard bookmarks.indices.contains(index) else { return }
+        let url = bookmarks[index]
+        closeBookmarks()
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue else {
+            return say("\(url.path) isn't there now. If it's on a drive, plug it in and try again.")
+        }
+        active.navigate(to: url)
+    }
+
+    /// A bookmark's name, with its enclosing folder when another bookmark shares the name.
+    public func bookmarkTitle(_ index: Int) -> String {
+        let name = bookmarks[index].lastPathComponent
+        let isShared = bookmarks.indices.contains { $0 != index && bookmarks[$0].lastPathComponent == name }
+        return isShared ? "\(name)  \(Places.folderText(of: bookmarks[index]))" : name
+    }
+
+    /// Adds the active panel's folder, or says why it can't be.
+    public func addBookmark() {
+        guard !active.isInsideArchive, !active.isResults else { return say("Only a folder can be bookmarked.") }
+        let url = active.location.standardizedFileURL
+        guard !bookmarks.contains(where: { $0.standardizedFileURL.path == url.path }) else { return say("\(url.lastPathComponent) is already bookmarked.") }
+        bookmarks.append(url)
+        saveBookmarks(bookmarks)
+        bookmarkBar?.chosen = bookmarks.count - 1
+        say("Bookmarked \(url.lastPathComponent).")
+    }
+
+    public func removeBookmark() {
+        guard let index = bookmarkBar?.chosen, bookmarks.indices.contains(index) else { return }
+        let gone = bookmarks.remove(at: index)
+        saveBookmarks(bookmarks)
+        bookmarkBar?.chosen = max(min(index, bookmarks.count - 1), 0)
+        say("Removed the bookmark for \(gone.lastPathComponent).")
+    }
+
+    // MARK: Links
+
+    /// Names a symbolic link in the other panel, pointing at the cursor's item by its full path.
+    public func beginNewLink() {
+        guard pending == nil, !hasOpenField else { return }
+        guard let entry = active.cursorEntry, !entry.isParent else { return say("Move the cursor to the item to link to.") }
+        let other = panels[1 - activeIndex]
+        guard !active.isInsideArchive, !other.isInsideArchive else { return say(OperationRefusal.readOnlyArchive.message) }
+        guard !other.isResults else { return say(Self.resultsInTheWay) }
+        guard other.tab.failure == nil, other.edit == nil else { return say("The other panel's folder can't take a link right now.") }
+        if viewer != nil { closeViewer() }
+        activate(1 - activeIndex)
+        other.beginLink(to: entry)
+    }
+
     // MARK: Archive passwords
 
     /// Asks for the password of the archive the panel is inside, or the one on the cursor.
@@ -920,27 +1042,44 @@ public final class Workspace {
 
     /// SHA-256 of the selected files, opened in the viewer. Folders are left out.
     public func checksum() {
-        guard runningCommand == nil else { return say("A command is already running.") }
         guard !active.isInsideArchive else { return say("Copy files out of the archive to check them.") }
-        let files = active.selectionEntries.filter { !$0.isDirectory }
-        guard !files.isEmpty else { return say("Move the cursor to a file, or mark some first.") }
+        let urls = active.selectionEntries.filter { !$0.isDirectory }.map(\.url)
+        guard !urls.isEmpty else { return say("Move the cursor to a file, or mark some first.") }
+        let title = "SHA-256 of \(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files")"
+        showInViewer("SHA-256", title: title, done: urls.count == 1 ? "Checked 1 file." : "Checked \(urls.count) files.") { control in
+            Checksum.report(urls, control: control)
+        }
+    }
+
+    /// Checks the files a checksum file on the cursor lists, and shows which match.
+    public func verifyChecksums() {
+        guard !active.isInsideArchive else { return say("Copy the files out of the archive to check them.") }
+        guard let list = active.cursorEntry, !list.isParent, !list.isDirectory else {
+            return say("Move the cursor to a checksum file, such as SHA256SUMS or a .sha256 file.")
+        }
+        showInViewer("Verify Checksums", title: "Checking \(list.fileName)", done: "Checked \(list.fileName).") { control in
+            Checksum.verify(list.url, control: control)
+        }
+    }
+
+    /// Runs `work` off the main thread and shows its text in the viewer. It shows as a running command, so Stop works.
+    private func showInViewer(_ name: String, title: String, done: String, _ work: @escaping @Sendable (JobControl) -> String) {
+        guard runningCommand == nil else { return say("A command is already running.") }
         let control = JobControl()
         checksumControl = control
-        let title = "SHA-256"
-        runningCommand = title
-        let urls = files.map(\.url)
+        runningCommand = name
         commandTask = Task {
-            let text = await Task.detached(priority: .userInitiated) { Checksum.report(urls, control: control) }.value
+            let text = await Task.detached(priority: .userInitiated) { work(control) }.value
             checksumControl = nil
             runningCommand = nil
-            guard !control.isCancelled else { return say("Stopped \(title).") }
-            let output = FileManager.default.temporaryDirectory.appending(path: "commander-sha256-\(UUID().uuidString)")
-            guard (try? text.write(to: output, atomically: false, encoding: .utf8)) != nil else { return say("The checksums couldn't be shown.") }
+            guard !control.isCancelled else { return say("Stopped \(name).") }
+            let output = FileManager.default.temporaryDirectory.appending(path: "commander-output-\(UUID().uuidString)")
+            guard (try? text.write(to: output, atomically: false, encoding: .utf8)) != nil else { return say("The result couldn't be shown.") }
             let shown = viewer ?? Viewer()
-            shown.pin(output, title: "SHA-256 of \(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files")", cursor: active.cursorEntry)
+            shown.pin(output, title: title, cursor: active.cursorEntry)
             viewer = shown
             try? FileManager.default.removeItem(at: output)
-            say(urls.count == 1 ? "Checked 1 file." : "Checked \(urls.count) files.")
+            say(done)
         }
     }
 
@@ -1081,6 +1220,7 @@ public final class Panel {
     @ObservationIgnored private var ghosts: [FileEntry] = []
     /// The row of a folder or file being named, which isn't on disk until the name is committed.
     @ObservationIgnored private var draft: FileEntry?
+    var draftRow: FileEntry? { draft }
     @ObservationIgnored private var cursorBeforeDraft: URL?
 
     init(tabs: [TabState], source: any FileSource) {
@@ -1108,6 +1248,14 @@ public final class Panel {
     public var canGoForward: Bool { !tab.forward.isEmpty }
     public var hiddenCount: Int { (workspace?.showHidden ?? false) ? 0 : tab.entries.count { $0.isHidden } }
     public var visibleCount: Int { tab.entries.count - hiddenCount }
+    /// Rows on show apart from `..`, which a filter makes fewer than `visibleCount`.
+    public var shownCount: Int { rows.count { !$0.isParent } - (draftRow == nil ? 0 : 1) }
+
+    /// Hides the rows that don't match. Marks on hidden rows are dropped by the rebuild, so nothing unseen is acted on.
+    public func setFilter(_ text: String) {
+        tabs[tabIndex].filter = text.trimmingCharacters(in: .whitespaces)
+        rebuildRows()
+    }
     public var visibleSize: Int64 {
         let showHidden = workspace?.showHidden ?? false
         return tab.entries.reduce(0) { $0 + (showHidden || !$1.isHidden ? $1.size ?? 0 : 0) }
@@ -1273,7 +1421,9 @@ public final class Panel {
         range = nil
         let keep = cursor ?? cursorEntry?.url
         let previous = cursorIndex
-        rows = tab.rows(showHidden: workspace?.showHidden ?? false)
+        // A preview's consequence shows first, so a row it would replace stays even if the filter would hide it.
+        let states = rowStates
+        rows = tab.rows(showHidden: workspace?.showHidden ?? false, keeping: states.isEmpty ? nil : { states[FileNames.key($0.url)] != nil })
         mergePreviewRows()
         cursorIndex = keep.flatMap(row(for:)) ?? min(previous, max(rows.count - 1, 0))
         rowsVersion += 1
@@ -1387,15 +1537,28 @@ public final class Panel {
     }
 
     private func beginDraft(isFolder: Bool) {
+        let url = isFolder ? FileNames.freeFolder(in: location) : FileNames.freeFile(in: location)
+        beginDraft(FileEntry(url: url, fileName: url.lastPathComponent, size: isFolder ? nil : 0, modified: nil, isDirectory: isFolder),
+                   kind: isFolder ? .newFolder : .newFile)
+    }
+
+    /// A link to `target` named like it, or with a number added if that name is taken here.
+    func beginLink(to target: FileEntry) {
+        let named = location.appending(path: target.fileName)
+        let url = FileNames.exists(named) ? FileNames.free(named) : named
+        var entry = FileEntry(url: url, fileName: url.lastPathComponent, size: nil, modified: nil, isDirectory: target.isDirectory, isSymlink: true)
+        entry.isHidden = target.isHidden
+        beginDraft(entry, kind: .link(target.url))
+    }
+
+    private func beginDraft(_ entry: FileEntry, kind: EditState.Kind) {
         guard tab.failure == nil, edit == nil, workspace?.pending == nil else { return }
         guard !isInsideArchive else { workspace?.say(OperationRefusal.readOnlyArchive.message); return }
         guard !isResults else { workspace?.say("Open a folder first."); return }
-        let url = isFolder ? FileNames.freeFolder(in: location) : FileNames.freeFile(in: location)
-        let entry = FileEntry(url: url, fileName: url.lastPathComponent, size: isFolder ? nil : 0, modified: nil, isDirectory: isFolder)
         draft = entry
         cursorBeforeDraft = cursorEntry?.url
-        rebuildRows(cursor: url)
-        edit = EditState(kind: isFolder ? .newFolder : .newFile, text: entry.fileName)
+        rebuildRows(cursor: entry.url)
+        edit = EditState(kind: kind, text: entry.fileName)
     }
 
     public func beginRename() {
@@ -1426,7 +1589,7 @@ public final class Panel {
                 throw EditFailure(message: "\(text) already exists here, or this folder can't be changed.")
             }
             cancelEdit()
-            load(cursor: target)
+            loadShowing(target)
         case .newFile:
             // Exclusive, so an existing file is never emptied.
             let file = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o666)
@@ -1435,8 +1598,15 @@ public final class Panel {
             }
             close(file)
             cancelEdit()
-            load(cursor: target)
+            loadShowing(target)
             workspace?.desktop.edit(target)
+        case .link(let source):
+            // Never over an existing name, which symlink(2) refuses by itself.
+            guard symlink(source.path, target.path) == 0 else {
+                throw EditFailure(message: errno == EEXIST ? "\(text) already exists here." : String(cString: strerror(errno)))
+            }
+            cancelEdit()
+            loadShowing(target)
         case .rename(let source):
             guard source.lastPathComponent != text else { return cancelEdit() }
             do throws(OperationError) {
@@ -1445,9 +1615,18 @@ public final class Panel {
                 throw EditFailure(message: error == .alreadyExists ? "\(text) already exists here." : error.message)
             }
             cancelEdit()
-            load(cursor: target)
+            loadShowing(target)
             workspace?.registerUndo(of: [FileRename(from: source, to: target)])
         }
+    }
+
+    /// Loads with the cursor on a new or renamed item, dropping a filter that would hide it.
+    private func loadShowing(_ target: URL) {
+        if !tab.filter.isEmpty, !FindQuery(name: tab.filter).nameMatcher()(target.lastPathComponent) {
+            tabs[tabIndex].filter = ""
+            workspace?.say("The filter was cleared, so \(target.lastPathComponent) shows.")
+        }
+        load(cursor: target)
     }
 
     // MARK: Cursor
@@ -1478,6 +1657,7 @@ public final class Panel {
     /// Marks and sizes belong to one visit, so nothing carries into another folder.
     private func leaveFolder() {
         tabs[tabIndex].marked = []
+        tabs[tabIndex].filter = ""
         tabs[tabIndex].folderSizes = [:]
         stopMeasuring()
     }

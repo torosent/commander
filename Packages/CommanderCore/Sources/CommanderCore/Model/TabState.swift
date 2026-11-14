@@ -38,6 +38,11 @@ public struct TabState: Sendable {
     public var folderSizes: [String: Int64] = [:]
     /// Set when this tab shows a search rather than a folder. `location` is where the search began.
     public var results: FindResults?
+    /// Shows only the rows whose names match, by the same rules as Find's name field. Empty shows all.
+    public var filter = "" {
+        didSet { matchesFilter = filter.isEmpty ? nil : FindQuery(name: filter).nameMatcher() }
+    }
+    private var matchesFilter: (@Sendable (String) -> Bool)?
 
     public init(location: URL) {
         self.location = location
@@ -89,8 +94,10 @@ public struct TabState: Sendable {
         return stop
     }
 
-    public func rows(showHidden: Bool) -> [FileEntry] {
-        let visible = showHidden ? entries : entries.filter { !$0.isHidden }
+    /// `keeping` holds rows a filter mustn't hide, such as what a previewed copy would replace.
+    public func rows(showHidden: Bool, keeping: ((FileEntry) -> Bool)? = nil) -> [FileEntry] {
+        var visible = showHidden ? entries : entries.filter { !$0.isHidden }
+        if let matchesFilter { visible = visible.filter { matchesFilter($0.fileName) || keeping?($0) == true } }
         return parent.map { [.parent($0)] + visible } ?? visible
     }
 }

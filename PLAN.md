@@ -30,7 +30,6 @@ The working design is [design/commander.html](design/commander.html), a clickabl
 - FTP/SFTP
 - Thumbnail view
 - Rebindable keys
-- Verifying checksum files and other checksum types than SHA-256
 - File splitting
 - Auto-update
 - Adding to or deleting from an existing archive
@@ -81,17 +80,21 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | Refresh | ⌘R |
 | Back / forward | ⌘[ / ⌘] |
 | Go to path | ⌘⇧G |
+| Bookmarks: go, add, remove | ⌘D, then 1 to 9 or Return, A, X |
+| Filter the panel | ⌘⇧F, and Esc in the panel clears it |
 | Connect to Server | ⌥⌘K |
 | Eject this panel's volume | ⌥⌘E |
 | View beside | F3 or ⌘Y |
 | Viewer: text or hex | H in the viewer, or ⌘⇧H |
 | Viewer: focus | Tab, and Tab again to leave |
+| Viewer: select, copy, select all | Drag or ⇧ with the arrows and Page keys, ⌘C, ⌘A |
 | Viewer: find, next, previous | / or ⌥⌘F, then Return or N, ⇧Return or ⇧N. ⌘G also finds the next |
 | Edit | F4 or ⌘E |
 | Copy to other panel | F5 or ⌘⇧C |
 | Move to other panel | F6 or ⌘⇧M |
 | New folder | F7 or ⌘⇧N |
 | New file, which then opens in the editor | ⇧F4 or ⌥⌘N |
+| New link in the other panel | ⌥⌘L |
 | Get Info | ⌘I |
 | Move to Trash | F8 or ⌘⌫ |
 | Rename in place | ⇧F6 or ⌥⌘R |
@@ -99,6 +102,7 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | Compress / uncompress | ⌘⇧P / ⌘⇧U |
 | Compress: ZIP or TAR.GZ | Tab in the name field |
 | Archive password | ⌥⌘P |
+| Verify checksums | ⌥⌘S |
 | Compare and sync | ⌘⇧D |
 | In compare: set direction, skip, trash | ← →, -, X |
 | In compare: mode, differences, allow deletions | 1 2 3, D, A |
@@ -475,6 +479,104 @@ Decided in M10:
 - Show All Files Below is a Find for every name in the folder, so hidden files, packages and other volumes follow the search's rules.
 - Checksums show in the viewer in `shasum -a 256` form, so the text can be saved and checked with `shasum -c`. They stop like a running command.
 - A bug from M8 turned up on the way: the folder walk skipped the next folder's contents after a hidden file, because `skipDescendants` was called on a file. Find Files could miss whole folders. It's now only called on folders.
+
+### M11: Daily comforts
+
+Small things that come up every day, plus checking checksum files, which turned out to be small too. Each needs its keyboard route, palette entry, menu item and VoiceOver label, and the prototype gains each screen that changes. Keys go into the keyboard table as each item lands.
+
+**Bookmarks**
+
+- [x] ⌘D opens the bookmarks list in the status bar, as Total Commander's ⌃D hotlist does. 1 to 9 jump straight there, ↑ ↓ and Return choose, A adds the active panel's folder, X removes the chosen one
+- [x] Bookmarks also appear in the Go menu, in the volumes and favorites menu, and in the palette as "Go to …"
+- [x] Kept in UserDefaults as paths. A bookmark whose folder has gone stays in the list, dimmed, and says so when chosen, because its drive may only be unplugged
+- [x] Archives and results tabs can't be bookmarked, since neither is a folder that's always there
+
+**Panel filter**
+
+- [x] ⌘⇧F opens a filter in the status bar. A mask such as `*.md` or plain text hides every row that doesn't match, as you type
+- [x] The footer says "12 of 340 shown" and names the filter, so hidden rows are never a surprise
+- [x] Marks on rows the filter hides are cleared, under the same rule as hidden files (data safety rule 7), so nothing unseen is acted on
+- [x] The filter belongs to the tab and the folder. It survives a refresh, and leaving the folder or pressing Esc in the panel ends it
+
+**New Link**
+
+- [x] ⌥⌘L makes a symbolic link in the other panel to the cursor's item, as Total Commander's ⌃⇧F5 does, through the same naming bar and preview row as New Folder
+- [x] The link holds the target's absolute path. A relative path breaks as soon as either end moves, which is the commoner case
+- [x] Refused into an archive or a results tab, and never over an existing name
+
+**Selecting text in the viewer**
+
+- [x] Drag to select, ⇧ with the arrows and Page keys to extend, and ⌘C to copy. Selection is a byte range, so it works on files of any size
+- [x] ⌘A selects the whole file, and copying stops at 64 MB with a note, so a huge log can't fill memory
+- [x] In hex, the selection copies the bytes as hex text
+- [x] Removes the shortcut comment in `ViewerPanel.swift`
+
+**Checking checksum files**
+
+- [x] Verify Checksums (⌥⌘S) on a `.sha256`, `.sha1`, `.md5` or `SHASUMS`-style file reads each `hash  name` line, the format Checksum (SHA-256) writes, and checks the files beside it
+- [x] The kind of hash is taken from its length: MD5, SHA-1, SHA-256 and SHA-512, through CryptoKit
+- [x] Results open in the viewer as `OK`, `FAILED` or `MISSING` per file, with a count first. It stops like a running command
+- [x] Names in the file can't reach outside its folder, because they go through the same path check as archive entries
+
+**Tests:** bookmarks saved, reloaded and kept when missing; the filter hiding rows, clearing hidden marks and ending on leaving; links made with the right target and refused over a name; selection byte ranges across wrapped lines, multibyte characters and the copy limit; checksum files with each hash kind, a changed file, a missing file and a `../` name.
+
+**Exit:** a week of daily use without reaching for Finder's sidebar, a terminal to make a link, or `shasum -c`.
+
+**Status:** code complete, with 564 tests passing after two review passes, and the prototype has the bookmarks bar, the filter, New Link and Verify Checksums. Nothing in M11 has been tried in the running app: the bookmarks bar's keys, the filter bar, a link made in the other panel, dragging and ⇧-arrow selection in the viewer with ⌘C and ⌘A, and checking a real `SHA256SUMS` all need a hand check, as does VoiceOver on the bookmarks bar.
+
+Decided in M11:
+
+- The filter uses Find's name rules: a mask with `*`, `?` or a comma matches whole names, and anything else matches inside names, ignoring case and accents. It applies to folders as well as files, and `..` always stays.
+- Esc in a panel clears marks first, then the filter, then closes a results tab, so each press undoes one thing.
+- A filter never hides a row a previewed copy or move would replace, because the consequence shows first. Making or renaming something the filter would hide clears the filter and says so.
+- Choosing a bookmark from the bar, the Go menu or the palette all go through one check, which explains a folder that's gone. Bookmarks with the same name show their enclosing folder.
+- Bookmarks are kept as paths in UserDefaults, and whether each folder is there is looked at once as the list opens, not on each redraw. Only 1 to 9 have digit keys; later ones are reached with the arrows.
+- New Link names the link in the other panel, which becomes active for the naming, and takes the target's name or the next free one.
+- The viewer selects bytes, not characters. In hex both ends are whole bytes and the copy is hex pairs. Esc lets go of a selection before it closes the viewer.
+- Verify Checksums reads `hash  name`, `hash *name` and BSD's `SHA256 (name) = hash`. Lines it can't read are skipped rather than counted as failures. A name that leads outside the file's folder is reported as BLOCKED and never read.
+
+### M12: Bigger jobs (planned)
+
+**Find Duplicates**
+
+- [ ] Find Duplicates (⌥⌘D) in the active folder or volume, using Find's scopes and rules for hidden files and packages
+- [ ] Files are grouped by size, then by a hash of their first 64 KB, and only then compared byte for byte with the comparison Compare already uses, so most files are never read in full
+- [ ] Hard links to one file aren't duplicates. APFS clones share their space, so they're shown but tagged, because trashing one frees nothing. The spike decides whether the clone ID from `getattrlist` is reliable enough
+- [ ] Results open as a results tab, grouped, with the space each group could free
+- [ ] Mark Extra Copies marks all but one in each group, keeping the oldest by default. Removal is only ever Trash, through the usual preview
+- [ ] Free Up Space links to it for the home folder
+
+**More columns**
+
+- [ ] Created, Kind and Permissions can be shown as well as Name, Ext, Size and Modified, from the View menu, the header's right-click menu and the palette
+- [ ] The choice is global, because both panels share one column grid. Name keeps taking whatever room is left, and rows stay 20px
+- [ ] Each new column sorts, with ⌃⌘5 to ⌃⌘7
+- [ ] Listings read the extra values only while their column is shown, so the 100,000-file target still holds
+
+**Changing dates**
+
+- [ ] Get Info's Created and Modified become editable for one item
+- [ ] Set Dates… sets them for the whole selection, as a bulk operation through `OperationPreview`, with the new date shown on each preview row
+- [ ] ⌘Z puts the old dates back
+- [ ] A link's own dates are set, never its target's
+
+**Controlling the job queue**
+
+- [ ] Pause and Resume the running job. A copy pauses between blocks, never mid-rename, so a paused job leaves nothing half written
+- [ ] A queue list in the status bar shows waiting jobs. One can be moved to the front or cancelled before it starts
+- [ ] Quitting with a paused job asks, as it does with a running one
+
+**Rename tokens from metadata**
+
+- [ ] `[EXIF]` for the date a photo was taken, with the same date format choices as `[YMD]`, read through ImageIO
+- [ ] `[Artist]`, `[Title]`, `[Album]` and `[Track]` from audio tags, read through AVFoundation
+- [ ] Read only for rows on screen and cached, so a 1,000-file preview stays live. A file without the value leaves the token empty and the row shows a warning
+
+**Tests:** duplicates across sizes, equal prefixes with different ends, hard links, clones, and hidden files; columns sorting and the listing staying fast; dates set, undone and refused on a locked file; a job paused mid-copy then resumed and stopped, checked byte for byte; tokens on sample photos and audio, and on files that lack them.
+
+**Exit:** a folder of photos can be de-duplicated and renamed by date taken without another app, and a long copy can be paused for something urgent.
+
+**Proposed keys:** ⌥⌘D find duplicates and ⌃⌘5 to ⌃⌘7 for the new columns' sorts. Both are free today.
 
 ## Open questions
 

@@ -26,6 +26,16 @@ enum Preferences {
     static let editorKey = "defaultEditor"
     static let terminalKey = "terminalApp"
     private static let sessionKey = "session"
+    private static let bookmarksKey = "bookmarks"
+
+    /// Paths rather than URLs, so the list reads back the same whatever the folders hold now.
+    static var bookmarks: [URL] {
+        (UserDefaults.standard.stringArray(forKey: bookmarksKey) ?? []).map { URL(filePath: $0, directoryHint: .isDirectory) }
+    }
+
+    static func save(bookmarks: [URL]) {
+        UserDefaults.standard.set(bookmarks.map(\.path), forKey: bookmarksKey)
+    }
 
     /// The app chosen in Settings, unless it has since been removed.
     static func chosenApp(_ key: String) -> URL? {

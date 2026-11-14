@@ -143,6 +143,63 @@ public final class PagedFile: Sendable {
         return from + Int64(boundary)
     }
 
+    // MARK: Selection
+
+    /// The byte at a column of a text row, counted the way `rows` lays the row out. Past the end, the row's end.
+    public func offset(in row: Row, column: Int) -> Int64 {
+        let window = bytes(at: row.offset, count: Int(row.next - row.offset))
+        var width = 0
+        for (index, byte) in window.enumerated() {
+            if byte == 0x0A { return row.offset + Int64(index) }
+            let needed = byte & 0xC0 == 0x80 ? 0 : byte == 0x09 ? Self.tabWidth : 1
+            // Continuation bytes belong to the character before them, so a column never splits one.
+            if needed > 0, width + needed > column { return row.offset + Int64(index) }
+            width += needed
+        }
+        return row.next
+    }
+
+    /// The byte at a column of a hex row, from either the hex or the text part.
+    public static func hexOffset(in row: Row, column: Int, width: Int) -> Int64 {
+        let count = Int(row.next - row.offset)
+        let textStart = 14 + width * 3 + (width - 1) / 8 + 2
+        let index: Int
+        if column >= textStart {
+            index = column - textStart
+        } else {
+            let inside = max(column - 14, 0)
+            let group = inside / 25
+            index = group * 8 + min((inside - group * 25) / 3, 7)
+        }
+        return row.offset + Int64(min(max(index, 0), max(count - 1, 0)))
+    }
+
+    /// The bytes from `start` to `end` as text to copy, or as hex pairs. Stops at `limit` bytes, and says if it did.
+    public func copyText(from start: Int64, to end: Int64, hex: Bool, limit: Int = 64 * 1024 * 1024) -> (text: String, isCut: Bool) {
+        let from = min(max(start, 0), size)
+        let length = min(max(end, from), size) - from
+        let taken = Int(min(length, Int64(limit)))
+        var data = bytes(at: from, count: taken)
+        if hex {
+            // Built as bytes, since a String per byte would mean millions of them for a large copy.
+            let digits = Array("0123456789abcdef".utf8)
+            var text = [UInt8]()
+            text.reserveCapacity(data.count * 3)
+            for (index, byte) in data.enumerated() {
+                if index > 0 { text.append(0x20) }
+                text.append(digits[Int(byte >> 4)])
+                text.append(digits[Int(byte & 0x0F)])
+            }
+            return (String(decoding: text, as: UTF8.self), Int64(taken) < length)
+        }
+        // A character cut off by the limit doesn't count, but a whole one at the end stays.
+        if Int64(taken) < length, let lead = data.lastIndex(where: { $0 & 0xC0 != 0x80 }) {
+            let needed = data[lead] >= 0xF0 ? 4 : data[lead] >= 0xE0 ? 3 : data[lead] >= 0xC0 ? 2 : 1
+            if data.count - lead < needed { data.removeSubrange(lead...) }
+        }
+        return (String(decoding: data, as: UTF8.self), Int64(taken) < length)
+    }
+
     // MARK: Search
 
     /// The offset of the next match at or after `offset`, or before it when `backward`, wrapping round
