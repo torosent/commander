@@ -1001,3 +1001,201 @@ import Testing
         #expect((try? Data(contentsOf: temp.url.appending(path: "b/one.txt")))?.count == 3)
     }
 }
+
+@MainActor
+@Suite struct DailyComfortTests {
+    private func setup(_ temp: TempFolder) async throws -> Workspace {
+        let app = Workspace(left: try temp.folder("a"), right: try temp.folder("b"))
+        for panel in app.panels {
+            panel.refresh()
+            await panel.loaded()
+        }
+        return app
+    }
+
+    private func reload(_ panel: Panel) async {
+        panel.refresh()
+        await panel.loaded()
+    }
+
+    // MARK: Filter
+
+    @Test func aFilterHidesRowsAndTheirMarks() async throws {
+        let temp = try TempFolder()
+        try temp.file("a/one.md")
+        try temp.file("a/two.md")
+        try temp.file("a/three.txt")
+        let app = try await setup(temp)
+        let left = app.panels[0]
+        await reload(left)
+        left.markAll()
+        #expect(left.markedCount == 3)
+        app.beginFilter()
+        #expect(app.isTyping)
+        app.updateFilter("*.md")
+        #expect(left.rows.map(\.fileName) == ["..", "one.md", "two.md"])
+        #expect(left.shownCount == 2)
+        // The hidden row's mark went with it, so nothing unseen is acted on.
+        #expect(left.selectionEntries.map(\.fileName) == ["one.md", "two.md"])
+        app.keepFilter()
+        await reload(left)
+        #expect(left.shownCount == 2)
+        app.escape(in: left)
+        #expect(left.markedCount == 0)
+        app.escape(in: left)
+        #expect(left.tab.filter.isEmpty)
+        #expect(left.shownCount == 3)
+    }
+
+    @Test func plainTextFiltersInsideNamesAndLeavingEndsIt() async throws {
+        let temp = try TempFolder()
+        try temp.file("a/Report.md")
+        try temp.file("a/notes.txt")
+        try temp.folder("a/sub")
+        let app = try await setup(temp)
+        let left = app.panels[0]
+        await reload(left)
+        left.setFilter("rep")
+        #expect(left.rows.map(\.fileName) == ["..", "Report.md"])
+        left.navigate(to: temp.url.appending(path: "a/sub"))
+        await left.loaded()
+        #expect(left.tab.filter.isEmpty)
+    }
+
+    // MARK: Bookmarks
+
+    @Test func bookmarksAreAddedSavedAndFollowed() async throws {
+        let temp = try TempFolder()
+        let app = try await setup(temp)
+        var saved: [URL] = []
+        app.saveBookmarks = { saved = $0 }
+        app.addBookmark()
+        app.addBookmark()
+        #expect(saved.map(\.lastPathComponent) == ["a"])
+        app.activate(1)
+        app.addBookmark()
+        #expect(app.bookmarks.map(\.lastPathComponent) == ["a", "b"])
+        app.beginBookmarks()
+        #expect(app.isTyping)
+        app.goToBookmark(0)
+        await app.active.loaded()
+        #expect(app.bookmarkBar == nil)
+        #expect(app.active.location.lastPathComponent == "a")
+    }
+
+    @Test func aMissingBookmarkStaysListedAndSaysSo() async throws {
+        let temp = try TempFolder()
+        let app = try await setup(temp)
+        let gone = temp.url.appending(path: "gone", directoryHint: .isDirectory)
+        app.loadBookmarks([gone])
+        app.beginBookmarks()
+        await app.bookmarksChecked()
+        #expect(app.bookmarkBar?.missing.contains(gone.path) == true)
+        app.goToBookmark(0)
+        #expect(app.message?.contains("isn't there now") == true)
+        #expect(app.bookmarks == [gone])
+        #expect(app.active.location.lastPathComponent == "a")
+        app.beginBookmarks()
+        app.removeBookmark()
+        #expect(app.bookmarks.isEmpty)
+    }
+
+    @Test func resultsAndArchivesArentBookmarked() async throws {
+        let temp = try TempFolder()
+        let app = try await setup(temp)
+        app.showAllFiles()
+        app.addBookmark()
+        #expect(app.bookmarks.isEmpty)
+    }
+
+    // MARK: Links
+
+    @Test func aLinkIsMadeInTheOtherPanel() async throws {
+        let temp = try TempFolder()
+        let target = try temp.file("a/target.txt", bytes: 3)
+        try temp.file("b/target.txt")
+        let app = try await setup(temp)
+        let (left, right) = (app.panels[0], app.panels[1])
+        await reload(left)
+        await reload(right)
+        left.setCursor(1)
+        app.beginNewLink()
+        #expect(app.activeIndex == 1)
+        // The name is taken there, so the default moves aside.
+        #expect(right.edit?.text == "target 2.txt")
+        try right.commitEdit("target 2.txt")
+        await right.loaded()
+        let link = temp.url.appending(path: "b/target 2.txt")
+        let destination = try FileManager.default.destinationOfSymbolicLink(atPath: link.path)
+        #expect(destination.hasPrefix("/"))
+        #expect(FileNames.realPath(link) == FileNames.realPath(target))
+        #expect(right.cursorEntry?.isSymlink == true)
+    }
+
+    @Test func aFilterBarClosesWhenItsFolderChanges() async throws {
+        let temp = try TempFolder()
+        try temp.folder("a/sub")
+        let app = try await setup(temp)
+        app.beginFilter()
+        app.updateFilter("x")
+        app.panels[0].navigate(to: temp.url.appending(path: "a/sub"))
+        #expect(app.filterPanel == nil)
+        #expect(!app.isTyping)
+    }
+
+    @Test func aFilterNeverHidesWhatACopyWouldReplace() async throws {
+        let temp = try TempFolder()
+        try temp.file("a/notes.txt")
+        try temp.file("b/notes.txt")
+        try temp.file("b/readme.md")
+        let app = try await setup(temp)
+        let (left, right) = (app.panels[0], app.panels[1])
+        await reload(left)
+        await reload(right)
+        right.setFilter("*.md")
+        #expect(!right.rows.contains { $0.fileName == "notes.txt" })
+        left.setCursor(1)
+        app.begin(.copy)
+        await app.planned()
+        let replaced = try #require(right.rows.first { $0.fileName == "notes.txt" })
+        if case .replacing = right.previewState(of: replaced) {} else { Issue.record("The replaced row isn't marked as replaced") }
+        app.cancelOperation()
+        #expect(!right.rows.contains { $0.fileName == "notes.txt" })
+    }
+
+    @Test func aNewFolderStaysInSightUnderAFilter() async throws {
+        let temp = try TempFolder()
+        try temp.file("a/one.md")
+        let app = try await setup(temp)
+        let left = app.panels[0]
+        await reload(left)
+        left.setFilter("*.md")
+        left.beginNewFolder()
+        try left.commitEdit("drafts")
+        await left.loaded()
+        #expect(left.tab.filter.isEmpty)
+        #expect(left.cursorEntry?.fileName == "drafts")
+    }
+
+    @Test func sameNamedBookmarksSayWhereTheyAre() async throws {
+        let temp = try TempFolder()
+        let app = try await setup(temp)
+        app.loadBookmarks([temp.url.appending(path: "x/src"), temp.url.appending(path: "y/src"), temp.url.appending(path: "docs")])
+        #expect(app.bookmarkTitle(0).hasPrefix("src  "))
+        #expect(app.bookmarkTitle(0) != app.bookmarkTitle(1))
+        #expect(app.bookmarkTitle(2) == "docs")
+    }
+
+    @Test func aLinkNeverReplacesAName() async throws {
+        let temp = try TempFolder()
+        try temp.file("a/target.txt")
+        let kept = try temp.file("b/kept.txt", bytes: 9)
+        let app = try await setup(temp)
+        await reload(app.panels[0])
+        app.panels[0].setCursor(1)
+        app.beginNewLink()
+        #expect(throws: EditFailure.self) { try app.panels[1].commitEdit("kept.txt") }
+        #expect((try? Data(contentsOf: kept))?.count == 9)
+        app.panels[1].cancelEdit()
+    }
+}

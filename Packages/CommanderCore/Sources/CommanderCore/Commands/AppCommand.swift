@@ -99,6 +99,12 @@ extension Workspace {
             AppCommand("Move Here", "⌥⌘V", "arrow.down.doc", enabled: idle) { [self] in paste(desktop.pastedFiles(), move: true) },
             AppCommand("Copy Path", "⌥⌘C", "link") { [self] in copyPath() },
             AppCommand("Checksum (SHA-256)", "", "number.square", enabled: chosen) { [self] in checksum() },
+            AppCommand("Verify Checksums", "⌥⌘S", "checkmark.seal", enabled: idle && panel.cursorEntry?.isDirectory == false) { [self] in verifyChecksums() },
+            AppCommand("New Link in Other Panel", "⌥⌘L", "link.badge.plus", enabled: idle) { [self] in beginNewLink() },
+            AppCommand("Filter Panel", "⌘⇧F", "line.3.horizontal.decrease", enabled: idle) { [self] in beginFilter() },
+            AppCommand("Clear Filter", "Esc", "line.3.horizontal.decrease.circle", enabled: !panel.tab.filter.isEmpty) { panel.setFilter("") },
+            AppCommand("Bookmarks", "⌘D", "bookmark", enabled: idle) { [self] in beginBookmarks() },
+            AppCommand("Bookmark This Folder", "", "bookmark.fill", enabled: !panel.isInsideArchive && !panel.isResults) { [self] in addBookmark() },
             AppCommand("Get Info", "⌘I", "info.circle", enabled: idle) { [self] in beginInfo() },
             AppCommand("Share…", "", "square.and.arrow.up", enabled: chosen) { [self] in share() },
             AppCommand("Download Now", "", "icloud.and.arrow.down", enabled: chosen) { [self] in download() },
@@ -138,6 +144,9 @@ extension Workspace {
         ]
         for place in Places.favorites() + volumes {
             list.append(AppCommand("Go to \(place.title)", "", "folder", id: place.url.path) { panel.navigate(to: place.url) })
+        }
+        for (index, url) in bookmarks.enumerated() {
+            list.append(AppCommand("Go to \(bookmarkTitle(index))", "", "bookmark", id: "bookmark " + url.path) { [self] in goToBookmark(index) })
         }
         for place in volumes where place.url.path != "/" {
             list.append(AppCommand("Eject \(place.title)", "", "eject", id: "eject " + place.url.path) { [self] in eject(place.url) })

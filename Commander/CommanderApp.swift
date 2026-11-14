@@ -42,6 +42,8 @@ struct CommanderApp: App {
         )
         workspace.openFile = { NSWorkspace.shared.open($0) }
         workspace.desktop = .app
+        workspace.loadBookmarks(Preferences.bookmarks)
+        workspace.saveBookmarks = Preferences.save(bookmarks:)
         workspace.start()
         return workspace
     }()
@@ -115,6 +117,12 @@ private struct BrowseCommands: Commands {
                 .disabled(workspace.isTyping)
             Button("Show Actions") { NSApp.sendAction(#selector(KeyTable.showActions(_:)), to: nil, from: nil) }
                 .keyboardShortcut("m", modifiers: [.command, .option])
+            Button("New Link in Other Panel") { workspace.beginNewLink() }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(workspace.isTyping)
+            Button("Verify Checksums") { workspace.verifyChecksums() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(workspace.isTyping)
             Button("Get Info") { workspace.beginInfo() }
                 .keyboardShortcut("i")
                 .disabled(workspace.isTyping)
@@ -160,6 +168,10 @@ private struct BrowseCommands: Commands {
             Button(workspace.showHidden ? "Hide Hidden Files" : "Show Hidden Files") { workspace.toggleHidden() }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
             Button("Refresh") { panel.refresh() }.keyboardShortcut("r")
+            Button("Filter…", action: workspace.beginFilter)
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(workspace.isTyping)
+            Button("Clear Filter") { panel.setFilter("") }.disabled(panel.tab.filter.isEmpty)
             Divider()
             sortButton("Sort by Name", .name, "1")
             sortButton("Sort by Extension", .ext, "2")
@@ -194,6 +206,17 @@ private struct BrowseCommands: Commands {
             Button("Enclosing Folder") { panel.goUp() }.keyboardShortcut(.upArrow)
             Button("Open as Folder") { panel.openCursor(asFolder: true) }.keyboardShortcut(.downArrow)
             Button("Go to Path…") { workspace.beginGoTo() }.keyboardShortcut("g", modifiers: [.command, .shift])
+            Button("Bookmarks…", action: workspace.beginBookmarks)
+                .keyboardShortcut("d")
+                .disabled(workspace.isTyping)
+            Button("Bookmark This Folder", action: workspace.addBookmark)
+                .disabled(workspace.isTyping || panel.isInsideArchive || panel.isResults)
+            if !workspace.bookmarks.isEmpty {
+                ForEach(Array(workspace.bookmarks.indices), id: \.self) { index in
+                    Button(workspace.bookmarkTitle(index)) { workspace.goToBookmark(index) }
+                }
+            }
+            Divider()
             Button("Connect to Server…") { workspace.beginConnect() }.keyboardShortcut("k", modifiers: [.command, .option])
             Button("Eject") { workspace.eject() }
                 .keyboardShortcut("e", modifiers: [.command, .option])

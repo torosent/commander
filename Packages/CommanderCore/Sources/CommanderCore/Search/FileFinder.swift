@@ -68,7 +68,7 @@ public struct FindQuery: Equatable, Sendable {
         text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "*", with: "\\*").replacingOccurrences(of: "?", with: "\\?")
     }
 
-    fileprivate func nameMatcher() -> @Sendable (String) -> Bool {
+    func nameMatcher() -> @Sendable (String) -> Bool {
         let pattern = pattern
         guard !pattern.isEmpty else { return { _ in true } }
         if isMask {

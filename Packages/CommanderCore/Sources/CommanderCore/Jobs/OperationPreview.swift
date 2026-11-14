@@ -316,6 +316,8 @@ public struct EditState: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case newFolder
         case newFile
+        /// A symbolic link to this item.
+        case link(URL)
         case rename(URL)
     }
 

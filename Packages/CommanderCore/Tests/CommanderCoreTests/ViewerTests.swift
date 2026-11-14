@@ -417,3 +417,79 @@ import Testing
         #expect(ContinuousClock.now - start < .seconds(5))
     }
 }
+
+@Suite struct ViewerSelectionTests {
+    private func file(_ text: String) throws -> (PagedFile, TempFolder) {
+        let temp = try TempFolder()
+        let url = temp.url.appending(path: "t.txt")
+        try Data(text.utf8).write(to: url)
+        return (try PagedFile(url), temp)
+    }
+
+    @Test func aColumnFindsItsByteThroughTabsAndAccents() throws {
+        let (file, temp) = try file("\tcafé x\nnext")
+        _ = temp
+        let row = try #require(file.rows(from: 0, count: 1, columns: 80).first)
+        #expect(file.offset(in: row, column: 0) == 0)
+        #expect(file.offset(in: row, column: 4) == 1)
+        // The tab takes four columns and "é" two bytes, so column 8 is the space at byte 6.
+        #expect(file.offset(in: row, column: 8) == 6)
+        #expect(file.offset(in: row, column: 50) == 8)
+    }
+
+    @Test func copyingStopsAtTheLimitWithoutSplittingACharacter() throws {
+        let (file, temp) = try file("aé€b")
+        _ = temp
+        #expect(file.copyText(from: 0, to: 9, hex: false).text == "aé€b")
+        let cut = file.copyText(from: 0, to: 9, hex: false, limit: 5)
+        #expect(cut.text == "aé")
+        #expect(cut.isCut)
+        #expect(file.copyText(from: 0, to: 2, hex: true).text == "61 c3")
+    }
+
+    @Test func aHexColumnFindsItsByte() {
+        let row = PagedFile.Row(offset: 32, text: "", next: 48)
+        #expect(PagedFile.hexOffset(in: row, column: 14, width: 16) == 32)
+        #expect(PagedFile.hexOffset(in: row, column: 14 + 25 + 3, width: 16) == 32 + 9)
+        let textStart = 14 + 16 * 3 + 1 + 2
+        #expect(PagedFile.hexOffset(in: row, column: textStart + 15, width: 16) == 47)
+    }
+}
+
+@Suite struct ChecksumVerifyTests {
+    @Test func eachKindOfHashIsChecked() throws {
+        let temp = try TempFolder()
+        try Data("hello\n".utf8).write(to: temp.url.appending(path: "hello.txt"))
+        try Data("x".utf8).write(to: temp.url.appending(path: "changed.txt"))
+        let list = temp.url.appending(path: "SUMS")
+        try """
+        # made by hand
+        5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  hello.txt
+        b1946ac92492d2347c6235b4d2611184 *hello.txt
+        f572d396fae9206628714fb2ce00f72e94f2258f  hello.txt
+        SHA256 (changed.txt) = 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03
+        5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  gone.txt
+        5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  ../outside.txt
+        """.write(to: list, atomically: false, encoding: .utf8)
+        let report = Checksum.verify(list, control: JobControl())
+        let lines = report.split(separator: "\n").map(String.init)
+        #expect(lines.first == "3 OK, 2 failed, 1 missing")
+        #expect(lines.filter { $0.hasPrefix("OK") }.count == 3)
+        #expect(lines.contains("FAILED   changed.txt"))
+        #expect(lines.contains("MISSING  gone.txt"))
+        #expect(lines.contains { $0.hasPrefix("BLOCKED  ../outside.txt") })
+    }
+
+    @Test func aLargeFileIsntReadAsAChecksumList() throws {
+        let temp = try TempFolder()
+        let big = try temp.file("disk.img", bytes: 16 * 1024 * 1024 + 1)
+        #expect(Checksum.verify(big, control: JobControl()).contains("too large"))
+    }
+
+    @Test func aFileWithNoChecksumsSaysSo() throws {
+        let temp = try TempFolder()
+        let list = temp.url.appending(path: "notes.txt")
+        try "just words\n".write(to: list, atomically: false, encoding: .utf8)
+        #expect(Checksum.verify(list, control: JobControl()).hasPrefix("No checksums"))
+    }
+}

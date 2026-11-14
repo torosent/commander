@@ -2,7 +2,7 @@
 
 A native macOS dual-panel file manager inspired by Total Commander. It's a personal daily driver: unsandboxed, distributed directly, keyboard first.
 
-Milestones 0 to 8.5 are done. M9, the release, is under way, and M10, the Finder gaps, is code complete but not yet tried by hand. PLAN.md says what's left.
+Milestones 0 to 8.5 are done. M9, the release, is under way, M10 and M11 are code complete but not yet tried by hand, and M12 is planned. PLAN.md says what's left.
 
 ## Where things are
 

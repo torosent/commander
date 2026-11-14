@@ -412,7 +412,10 @@ private struct Footer: View {
     private var summary: String {
         let count = panel.visibleCount
         let items = "\(count.formatted()) item\(count == 1 ? "" : "s")"
-        return panel.hiddenCount > 0 ? "\(items) · \(panel.hiddenCount.formatted()) hidden" : items
+        let hidden = panel.hiddenCount > 0 ? "\(items) · \(panel.hiddenCount.formatted()) hidden" : items
+        // A filter hides rows too, which has to be plain from the footer alone.
+        let filter = panel.tab.filter
+        return filter.isEmpty ? hidden : "\(panel.shownCount.formatted()) of \(count.formatted()) shown · filter \(filter) · esc clears"
     }
 }
 
