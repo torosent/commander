@@ -116,7 +116,7 @@ extension Workspace {
             AppCommand("Go to Command Line", "⌘L", "chevron.right") { [self] in focusCommandLine() },
             AppCommand("Stop Job", "", "stop", enabled: jobs.current != nil) { [self] in jobs.stopCurrent() },
             AppCommand(jobs.current?.isPaused == true ? "Resume Job" : "Pause Job", "", jobs.current?.isPaused == true ? "play" : "pause",
-                       enabled: jobs.current != nil, id: "pause job") { [self] in togglePause() },
+                       enabled: jobs.current?.isPaused == true || jobs.current?.canPause == true, id: "pause job") { [self] in togglePause() },
             AppCommand("Job Queue", "", "list.number", enabled: idle && (jobs.current != nil || !jobs.waiting.isEmpty)) { [self] in beginQueue() },
             AppCommand("Stop Command", "", "stop", enabled: runningCommand != nil) { [self] in stopCommand() },
             AppCommand("Mark or Unmark", "Space", "checkmark.circle") { panel.toggleMark() },

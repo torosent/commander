@@ -79,9 +79,13 @@ private func day(_ text: String) -> Date {
         left.toggleMark()
         left.toggleMark()
         app.beginSetDates()
-        #expect(app.pending?.dates != nil)
-        #expect(app.datesProblem == nil)
+        // Both blank, so nothing changes that wasn't typed. The cursor's date is only a hint.
+        let opened = try #require(app.pending?.dates)
+        #expect(opened.created.isEmpty && opened.modified.isEmpty)
+        #expect(opened.hint == FileDates.format(try #require(left.cursorEntry?.modified)))
+        #expect(app.datesProblem == "Enter a date to set.")
         app.updateDates(DateDraft(created: "2000-01-02", modified: "2003-04-05 06:07"))
+        #expect(app.datesProblem == nil)
         let wanted = NewDates(created: day("2000-01-02"), modified: day("2003-04-05 06:07"))
         #expect(app.pending?.preview.items.map(\.dates) == [wanted, wanted])
         let states = left.rows.map { left.previewState(of: $0) }

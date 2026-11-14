@@ -19,11 +19,21 @@ public final class Job: Identifiable {
     fileprivate let preview: OperationPreview
     fileprivate let choice: ConflictChoice
 
+    /// False for a job that only has a safe point before it starts: a rename, whose files would wait under
+    /// temporary names, a compress, and an extract from one archive, which pauses only between archives.
+    /// Worked out once, since every redraw of the job bar asks.
+    public let canPause: Bool
+
     init(preview: OperationPreview, choice: ConflictChoice) {
         kind = preview.kind
         itemCount = preview.runCount(choice)
         self.preview = preview
         self.choice = choice
+        canPause = switch preview.kind {
+        case .rename, .compress: false
+        case .extract: Set(preview.items.compactMap { ArchivePath.split($0.source.url)?.archive }).count > 1
+        default: true
+        }
     }
 
     /// What it will do, for the queue list, such as "Copy 12 items to Docs".
@@ -131,6 +141,7 @@ public final class JobQueue {
 
     /// Holds the running job at its next safe point. Nothing waiting starts until it's resumed or stopped.
     public func pauseCurrent() {
+        guard current?.canPause == true else { return }
         current?.control.pause()
         current?.isPaused = true
     }
