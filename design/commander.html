@@ -136,6 +136,7 @@ input[type=checkbox]{accent-color:var(--cur)}
 <symbol id="archive" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.500" d="M2 3h12v3H2zM3 6v7.500h10V6M6.500 8.800h3"/></symbol>
 <symbol id="unpack" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.500" d="M2 3h12v3H2zM3 6v7.500h10V6M8 12V8M6 9.800L8 7.800l2 2"/></symbol>
 <symbol id="chev" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.700" d="M10 3L5 8l5 5"/></symbol>
+<symbol id="link" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" d="M6.800 9.200l2.400-2.400M7.400 4.600l1.100-1.100a2.600 2.600 0 0 1 3.700 3.700l-1.100 1.100M8.600 11.400l-1.100 1.100a2.600 2.600 0 0 1-3.700-3.700l1.100-1.100"/></symbol>
 <symbol id="term" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.500" d="M1.800 2.800h12.400v10.400H1.800zM4.500 6l2 2-2 2M8.500 10.500h3"/></symbol>
 <symbol id="pie" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.500" d="M7 3a5.500 5.500 0 1 0 5.500 5.500H7zM9.500 1.500v4.500H14A4.500 4.500 0 0 0 9.500 1.500z"/></symbol>
 <symbol id="close" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.600" d="M4 4l8 8M12 4l-8 8"/></symbol>
@@ -288,7 +289,7 @@ console.assert(glob('*.js, a?c').test('x.JS')&&glob('*.js, a?c').test('abc')&&!g
 function isMk(t,i,p){const m=S.ib?.kind==='mp'&&p===S.active&&!i.dir&&S.ib.q?S.ib:null;return m&&m.re.test(full(i))?m.mode==='+':t.marked.has(i)}
 const snap=t=>({crumbs:t.crumbs,items:t.items,cur:t.cur,marked:t.marked,top:t.top,ro:t.ro,res:t.res,name:t.name,stack:[...t.stack]});
 function nav(t,f){t.hist.push(snap(t));t.fwd=[];f(t);render()}
-function step(from,to,none){const t=A();if(!t[from].length)return say(none);t[to].push(snap(t));Object.assign(t,t[from].pop());render()}
+function step(from,to,none){const t=A();if(!t[from].length)return say(none);apart();t[to].push(snap(t));Object.assign(t,t[from].pop());render()}
 function sortItems(rows,sort){const v=r=>sort.k==='n'?r.i.n:sort.k==='e'?r.i.e:sort.k==='s'?r.i.b:sort.k==='k'?kindOf(r.i):sort.k==='p'?permOf(r.i):r.i.t;
   return rows.sort((a,b)=>(b.i.dir-a.i.dir)||(typeof v(a)==='string'?cmp(v(a),v(b)):v(a)-v(b))*sort.d||cmp(full(a.i),full(b.i)))}
 // Rows the next operation will add or change, so a panel can show them before anything runs.
@@ -371,7 +372,7 @@ function colMenu(x,y){const M=['Columns',...'ckp'.split('').map(c=>[(S.cols.incl
 
 // Find Duplicates. The sample takes the same size and extension as the same contents, leaving out files under 1 KB,
 // which share sizes by chance here. The real build compares every byte.
-function findDupes(){if(S.mode!=='browse')return;const P=S.panels[S.active],src=A();if(src.res||src.ro)return say('Open a folder first.');
+function findDupes(){if(S.mode!=='browse')return;apart();const P=S.panels[S.active],src=A();if(src.res||src.ro)return say('Open a folder first.');
   const seen=new Set,by={};S.panels.flatMap(x=>x.tabs).filter(t=>!t.res&&!t.ro).forEach(t=>{const w=pathStr(t);if(seen.has(w))return;seen.add(w);
     t.items.filter(i=>!i.dir&&i.b>=1e3&&(S.hidden||!isHid(i))).forEach(i=>(by[i.e+'|'+i.s]??=[]).push({...i,where:w,orig:i}))});
   const groups=Object.values(by).filter(g=>g.length>1).sort((a,b)=>b[0].b*(b.length-1)-a[0].b*(a.length-1));
@@ -415,11 +416,13 @@ function ibDraw(){const I=S.ib,tail=l=>`<span id="ibN"></span><span class="sp"><
   I.kind==='cmp'?`${ico('compare')}<b>Compare</b><select id="ibIn" aria-label="First folder">${cmpTabs().map((t,i)=>`<option value="${i}">${h(t.name)}</option>`).join('')}</select><label>with</label><select id="ibIn2" aria-label="Second folder">${cmpTabs().map((t,i)=>`<option value="${i}" ${t===tab(1)?'selected':''}>${h(t.name)}</option>`).join('')}</select>`+tail('Compare'):
   I.kind==='filter'?`${ico('search')}<b>Filter</b><input id="ibIn" aria-label="Filter" placeholder="*.md or part of a name" value="${h(I.q)}" spellcheck="false">`+`<span id="ibN"></span><span class="sp"></span><button class="b" data-a="ibcancel">Clear <kbd>esc</kbd></button><button class="b pl" data-a="ibrun">Keep <kbd>↩</kbd></button>`:
   I.kind==='bm'?`${ico('folder')}<b>Bookmarks</b>${S.bms.length?S.bms.map((b,n)=>`<button class="b${n===I.i?' pl':''}" data-a="bmgo" data-v="${n}" title="${h(abs(b))}">${n<9?n+1+' ':''}${h(b.split('/').pop())}</button>`).join(''):'<span>None yet. Press A to bookmark this folder.</span>'}<span class="sp"></span><span style="color:var(--dim)">1–9 go · A add · X remove</span><button class="b" data-a="ibcancel">Done <kbd>esc</kbd></button>`:
+  I.kind==='cmds'?`${ico('term')}<b>Commands</b>${S.ucmds.map((u,n)=>`<button class="b${n===I.i?' pl':''}" data-a="ucgo" data-v="${n}" title="${h(u[1])}" aria-label="${h(u[0])}, runs ${h(u[1])}">${n<9?n+1+' ':''}${h(u[0])} <span style="font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:11px;opacity:.7">${h(u[1])}</span></button>`).join('')}<span class="sp"></span><span style="color:var(--dim)">1–9 run · ↩ run chosen</span><button class="b" data-a="ibcancel">Done <kbd>esc</kbd></button>`:
   I.kind==='dates'?`${ico('edit')}<b>Set the dates of ${I.sel.length} item${I.sel.length===1?'':'s'}</b><label>Modified</label><input id="ibIn" aria-label="Modified date" style="width:140px" placeholder="${h(I.hint)}" spellcheck="false"><label>Created</label><input id="ibIn2" aria-label="Created date" style="width:140px" placeholder="unchanged" spellcheck="false">`+tail('Set Dates'):
   I.kind==='queue'?`${ico('folder')}<b>${S.job?`${S.job.paused?'Paused':'Running'}: ${VERB[S.job.op.kind][0]} ${S.job.total} item${S.job.total===1?'':'s'}`:'Nothing running'}</b>${S.queue.length?'<span>Then</span>'+S.queue.map((q,n)=>`<button class="b${n===I.i?' pl':''}">${n+1} ${VERB[q[0].kind][0]} ${q[1].length} item${q[1].length===1?'':'s'}</button>`).join(''):'<span>Nothing waiting</span>'}<span class="sp"></span><span style="color:var(--dim)">P pause · F first · X cancel</span><button class="b" data-a="ibcancel">Done <kbd>esc</kbd></button>`:
   I.kind==='go'?`${ico('folder')}<b>Go to</b><input id="ibIn" aria-label="Path or server address" style="width:340px" placeholder="~/projects/atlas/src or smb://server/share" value="${h(I.q)}" spellcheck="false">`+tail('Go'):
   `${ico('search')}<b>Find</b><label>Name</label><input id="ibIn" aria-label="File name" placeholder="*.md" spellcheck="false"><label>Contains</label><input id="ibIn2" aria-label="File contents" spellcheck="false"><span class="seg" role="radiogroup" aria-label="Search in">${[['here','Folder','⌘1'],['vol','Volume','⌘2'],['all','All','⌘3']].map(([v,l,k])=>`<button role="radio" aria-checked="${I.where===v}" class="${I.where===v?'on':''}" data-a="ibwhere" data-v="${v}">${l}<kbd>${k}</kbd></button>`).join('')}</span>`+tail('Keep Results');
-  // Bookmarks and the queue have no field: their keys come straight to them.
+  $('bar').insertAdjacentHTML('beforeend',tgMark());
+  // Bookmarks, commands and the queue have no field: their keys come straight to them.
   if(!$('ibIn'))return;ibUpdate();const f=$('ibIn');f.focus();f.select?.()}
 function ibUpdate(){const I=S.ib,v=$('ibIn').value,N=$('ibN');
   if(I.kind==='mp'){I.q=v;I.re=glob(v);panel(S.active);const n=v?shown(A()).filter(i=>!i.dir&&I.re.test(full(i))).length:0;N.textContent=`${n} file${n===1?'':'s'} match${n===1?'es':''}`;gutter()}
@@ -436,6 +439,23 @@ function bmKey(e){const I=S.ib,k=e.key,n=S.bms.length;e.preventDefault();
   if((k==='ArrowRight'||k==='ArrowDown')&&n){I.i=(I.i+1)%n;return ibDraw()}if((k==='ArrowLeft'||k==='ArrowUp')&&n){I.i=(I.i+n-1)%n;return ibDraw()}
   if(k.toLowerCase()==='a'){const t=A();if(t.ro||t.res)return say('Only a folder can be bookmarked.');const p=pathStr(t);if(S.bms.includes(p))return say('Already bookmarked.');S.bms.push(p);I.i=S.bms.length-1;return ibDraw()}
   if(k.toLowerCase()==='x'&&n){S.bms.splice(I.i,1);I.i=Math.max(Math.min(I.i,S.bms.length-1),0);return ibDraw()}}
+// Sample commands. The real build keeps yours, made in Settings, and hands the panels over as $FILE, $DIR, $OTHER and "$@".
+S.ucmds=[['Open in Preview','open -a Preview "$@"'],['Line count','wc -l "$@"'],['Diff with other','diff -ru "$DIR" "$OTHER"']];
+function ucGo(n){const u=S.ucmds[n];if(!u)return;ibClose();const t=A();if(t.ro)return say('Files in an archive have no path a shell can use. Extract them first.');const sel=selection();
+  say(`Would run ${h(u[1])} in ${h(abs(t.res?t.cur?.where||'~':pathStr(t)))} with ${sel.length} file${sel.length===1?'':'s'} as "$@". Its output opens in the viewer in the real build.`)}
+function ucKey(e){const I=S.ib,k=e.key,n=S.ucmds.length;e.preventDefault();
+  if(k==='Escape')return ibClose();if(k==='Enter')return ucGo(I.i);if(/^[1-9]$/.test(k))return ucGo(+k-1);
+  if((k==='ArrowRight'||k==='ArrowDown')&&n){I.i=(I.i+1)%n;return ibDraw()}if((k==='ArrowLeft'||k==='ArrowUp')&&n){I.i=(I.i+n-1)%n;return ibDraw()}}
+// Browse Together: a step in one panel is followed in the other, and any jump ends the pairing.
+function together(){if(S.together){S.together=false;return say('Browse Together is off.')}if(A().res||tab(1-S.active).res)return say('Browse Together needs a folder in both panels, not results.');
+  S.together=true;say('Browse Together is on. Opening a folder here opens the one of the same name in the other panel.')}
+function apart(why='Browse Together ended, because a panel went somewhere else.'){if(!S.together)return;S.together=false;say(why)}
+function follow(i){if(!S.together)return;const o=tab(1-S.active),opens=x=>x.dir||isArc(x);
+  if(!i)return o.stack.length?nav(o,x=>Object.assign(x,x.stack.pop())):apart('Browse Together ended, because the other panel can\'t go up.');
+  // Inside an archive case always matters. The demo's volumes ignore case, as most Macs' do.
+  const m=o.items.find(x=>opens(x)&&full(x)===full(i))||(!o.ro&&o.items.find(x=>opens(x)&&full(x).toLowerCase()===full(i).toLowerCase()));
+  if(!m)return apart(`Browse Together ended, because the other panel has no folder named ${h(full(i))}.`);enter(o,m)}
+function enter(t,i){return nav(t,x=>{x.stack.push({crumbs:x.crumbs,items:x.items,cur:i,marked:x.marked,top:x.top,ro:x.ro});Object.assign(x,{crumbs:[...x.crumbs,i.dir?i.n:full(i)],items:i.dir?[]:parse(ARC),cur:null,marked:new Set,top:0,ro:x.ro||!i.dir})})}
 function ibOpen(kind,o={}){S.view=false;S.ib={kind,q:'',...o,re:glob(o.q||'')};render()}
 function ibClose(){S.ib=null;render()}
 function ibCancel(){const I=S.ib;if(I.kind==='filter')A().filter='';if(I.kind==='find'){const P=S.panels[S.active];P.tabs.pop();P.tab=I.prev}ibClose()}
@@ -447,12 +467,12 @@ function ibRun(){const I=S.ib,t=A(),v=$('ibIn').value.trim();
   if(I.kind==='go'&&v.includes('://')){ibClose();return say(`Connects to ${h(v)} in the real build, with the system's own sign-in.`)}
   if(I.kind==='go'){if(gotoPath(v))return ibClose();$('ibN').textContent='That folder does not exist.';return}
   ibClose();say(`Results stay in this tab. Enter opens a file's folder, and Esc closes the tab.`)}
-function gotoPath(v){const want=v.replace(/\/$/,''),hit=S.panels.flatMap(P=>P.tabs).find(t=>!t.res&&pathStr(t)===want);if(!hit)return false;
+function gotoPath(v){const want=v.replace(/\/$/,''),hit=S.panels.flatMap(P=>P.tabs).find(t=>!t.res&&pathStr(t)===want);if(!hit)return false;apart();
   nav(A(),t=>Object.assign(t,{crumbs:hit.crumbs,items:hit.items,cur:null,marked:new Set,top:0,ro:false,res:false,name:hit.crumbs.at(-1),stack:[]}));return true}
 function findAll(name,has,where,prev){const P=S.panels[S.active],tabs=where==='here'?[P.tabs[prev]]:S.panels.flatMap(x=>x.tabs).filter(t=>!t.res&&(where==='all'||t.crumbs[0]===P.tabs[prev].crumbs[0])),q=name.trim().toLowerCase();if(!q&&!has)return[];
   const re=/[*?,]/.test(q)?glob(q):null,c=has.toLowerCase();
   return tabs.flatMap(t=>t.items.filter(i=>(S.hidden||!isHid(i))&&(!q||(re?re.test(full(i)):full(i).toLowerCase().includes(q)))&&(!c||(TEXT[i.e]||'').toLowerCase().includes(c))).map(i=>({...i,where:pathStr(t)})))}
-function startFind(){if(S.mode!=='browse')return;const P=S.panels[S.active],t=tabOf('Find',['Find results'],'',[]);t.res=true;const prev=P.tab;t.back=prev;P.tabs.push(t);P.tab=P.tabs.length-1;ibOpen('find',{prev,where:'vol'})}
+function startFind(){if(S.mode!=='browse')return;apart();const P=S.panels[S.active],t=tabOf('Find',['Find results'],'',[]);t.res=true;const prev=P.tab;t.back=prev;P.tabs.push(t);P.tab=P.tabs.length-1;ibOpen('find',{prev,where:'vol'})}
 function ibWhere(v){const I=S.ib,a=document.activeElement?.id,q=$('ibIn').value,c=$('ibIn2').value;I.where=v;ibDraw();$('ibIn').value=q;$('ibIn2').value=c;ibUpdate();if(a&&$(a))$(a).focus()}
 function closeRes(){const P=S.panels[S.active],b=A().back;P.tabs.splice(P.tab,1);P.tab=Math.min(b,P.tabs.length-1);render()}
 function markBy(mode){const c=A().cur;ibOpen('mp',{mode,q:c&&!c.dir&&c.e?'*.'+c.e:'*.*'})}
@@ -500,7 +520,9 @@ function bar(){
   else if(J){const [,ing,,c]=VERB[J.op.kind];
     html=`${ico(ICON[J.op.kind])}<b>${J.paused?'Paused':ing} ${J.done+1} of ${J.total}</b><span>${h(J.left[0]?full(J.left[0].i):'')}</span><div class="prog ${c}"><i style="width:${J.pct}%"></i></div><span>${Math.round(J.pct)}%${J.paused?'':` · ${Math.ceil(J.secs)} s left`}</span>${S.queue.length?`<button class="b" data-a="queue">${S.queue.length} waiting</button>`:''}<button class="b" data-a="pause" ${J.op.kind==='compress'&&!J.paused?'disabled title="A compress can\'t stop halfway"':''}>${J.paused?'Resume':'Pause'}</button><button class="b" data-a="stop">Stop</button>`}
   else html=`<span><kbd>Tab</kbd> switches panel</span><span><kbd>Space</kbd> marks</span><span>Type to find</span><span><kbd>⌘K</kbd> shows every command</span><span class="sp">Sample files. Nothing on disk is touched.</span>`;
-  b.innerHTML=html}
+  // Stays in view whatever else the bar shows, so the panels never move together unnoticed.
+  b.innerHTML=html+tgMark()}
+const tgMark=()=>S.together?`<span style="color:var(--ink);white-space:nowrap" title="Browse Together is on. ⌥⌘B turns it off." aria-label="Browse Together is on">${ico('link')} Together</span>`:'';
 
 function render(){
   for(const v of ['browse','rename','compare','cleanup']) $('v-'+v).classList.toggle('on',(S.mode==='op'?'browse':S.mode)===v);
@@ -511,8 +533,8 @@ function move(d,sh){const t=A(),rows=rowsOf(S.active).filter(real),i=Math.max(0,
 function extendTo(to){const t=A(),rows=rowsOf(S.active).filter(real),n=Math.max(0,Math.min(rows.length-1,to)),R=t.range||(t.range={a:t.cur||UP,add:new Set}),a=Math.max(0,rows.findIndex(r=>r.i===R.a));R.add.forEach(i=>t.marked.delete(i));R.add.clear();rows.slice(Math.min(a,n),Math.max(a,n)+1).forEach(r=>{if(!r.i.up&&!t.marked.has(r.i)){t.marked.add(r.i);R.add.add(r.i)}});t.cur=rows[n].i;render()}
 function open(){const t=A(),i=t.cur||UP;
   if(t.res){if(!t.cur)return;const f=full(i);if(!gotoPath(i.where))return say('That folder is no longer open.');A().cur=A().items.find(x=>full(x)===f)||null;return render()}
-  if(i.up){if(!t.stack.length)return say('This is the top folder in the demo.');return nav(t,x=>Object.assign(x,x.stack.pop()))}
-  if(i.dir||isArc(i))return nav(t,x=>{x.stack.push({crumbs:x.crumbs,items:x.items,cur:i,marked:x.marked,top:x.top,ro:x.ro});Object.assign(x,{crumbs:[...x.crumbs,i.dir?i.n:full(i)],items:i.dir?[]:parse(ARC),cur:null,marked:new Set,top:0,ro:x.ro||!i.dir})})
+  if(i.up){if(!t.stack.length)return say('This is the top folder in the demo.');nav(t,x=>Object.assign(x,x.stack.pop()));return follow(null)}
+  if(i.dir||isArc(i)){enter(t,i);return follow(i)}
   say(`${h(full(i))} opens with its default app in the real build.`)}
 function up(){const t=A();t.cur=UP;open()}
 function begin(kind){press(kind);if(S.mode!=='browse')return;const t=A(),dst=tab(1-S.active);let sel=selection();
@@ -624,7 +646,7 @@ function cpAuto(c){c.rows.forEach(r=>{if(r.dir||r.tag)return;const {l,r:x}=r;r.a
 const cmpTabs=()=>S.panels.flatMap(P=>P.tabs).filter(t=>!t.res&&!t.ro);
 // With only the two tabs on show there's nothing to choose. Otherwise Return alone compares those two.
 function startCompare(){press('compare');if(S.mode!=='browse')return;if(S.panels.some(P=>P.tabs.length>1)&&cmpTabs().length>2)return ibOpen('cmp');openCompare()}
-function moveTab(from,i,to,before){const P=S.panels[from],Q=S.panels[to],t=P.tabs[i],cur=P.tabs[P.tab];
+function moveTab(from,i,to,before){apart();const P=S.panels[from],Q=S.panels[to],t=P.tabs[i],cur=P.tabs[P.tab];
   if(from===to){P.tabs.splice(i,1);P.tabs.splice(before>i?before-1:before,0,t);P.tab=P.tabs.indexOf(cur);return render()}
   P.tabs.splice(i,1);if(!P.tabs.length)P.tabs.push({...t,marked:new Set,hist:[],fwd:[]});P.tab=Math.min(P.tabs.indexOf(cur)<0?Math.max(i-1,0):P.tabs.indexOf(cur),P.tabs.length-1);
   Q.tabs.splice(before,0,t);Q.tab=before;S.active=to;render()}
@@ -692,7 +714,7 @@ function clEmpty(){const c=S.cl,n=c.trashN;c.ask=false;c.trash=0;c.trashN=0;clLi
 function runCleanup(){const c=S.cl,list=c.rows.filter(r=>r.on);if(!list.length||S.job)return;
   startJob({kind:'trash',from:9},list.map(r=>({i:{n:r.n,b:bytes(r.s)},row:r})),x=>{c.rows.splice(c.rows.indexOf(x.row),1);c.trash+=x.i.b;c.trashN++;c.cur=Math.max(0,Math.min(c.cur,c.rows.length-1))})}
 
-const CMDS=[['View beside','F3 or ⌘Y','eye',()=>viewer()],['Edit','F4 or ⌘E','edit',()=>edit()],['Copy to other panel','F5 or ⌘⇧C','copy',()=>begin('copy')],['Move to other panel','F6 or ⌘⇧M','move',()=>begin('move')],['New folder','F7 or ⌘⇧N','plus',()=>newFolder()],['New file','⇧F4 or ⌥⌘N','plus',()=>newFile()],['New link in other panel','⌥⌘L','plus',()=>newLink()],['Bookmarks','⌘D','folder',()=>ibOpen('bm',{i:0})],['Filter panel','⌘⇧F','search',()=>ibOpen('filter',{q:A().filter||''})],['Verify checksums','⌥⌘S','check',()=>verify()],['Get info','⌘I','file',()=>info(true)],['Find in viewer','/ or ⌥⌘F','search',()=>viewFind()],['Show all files below','⌘B','search',()=>say('Lists every file under this folder in a results tab in the real build.')],['Checksum (SHA-256)','','file',()=>say('Shows each file\'s SHA-256 in the viewer in the real build.')],['Share…','','file',()=>say('Opens the system share sheet, with AirDrop, in the real build.')],['Download now','','unpack',()=>say('Downloads iCloud files in the real build.')],['Remove download','','unpack',()=>say('Removes the local copy and leaves it in iCloud in the real build.')],['Connect to server','⌥⌘K','folder',()=>ibOpen('go',{q:'smb://'})],['Eject','⌥⌘E','up',()=>say('Ejects the volume this panel shows in the real build.')],['Enter archive password','⌥⌘P','archive',()=>say('Asks for the archive\'s password in the status bar in the real build.')],['Move to Trash','F8 or ⌘⌫','trash',()=>begin('trash')],['Multi-rename','⌘⇧R','rename',()=>startRename()],['Undo','⌘Z','rename',()=>undo()],['Rename this file','⇧F6 or ⌥⌘R','rename',()=>startIR()],['Show actions for this file','⇧F10 or ⌥⌘M','file',()=>cursorMenu()],['Find files','⌘F','search',()=>startFind()],['Mark by pattern','+','check',()=>markBy('+')],['Unmark by pattern','-','check',()=>markBy('-')],['Invert marks','*','check',()=>invert()],['Back','⌘[','up',()=>step('hist','fwd','No earlier folder.')],['Forward','⌘]','up',()=>step('fwd','hist','No later folder.')],['Go to path','⌘⇧G','folder',()=>ibOpen('go')],['Open Terminal here','⌘⇧T','term',()=>terminal()],['Copy path','⌥⌘C','copy',()=>copyPath()],['Compare and sync','⌘⇧D','compare',()=>startCompare()],['Free up space','⌘⇧K','pie',()=>startCleanup()],['Compress to other panel','⌘⇧P','archive',()=>begin('compress')],['Extract to other panel','⌘⇧U','unpack',()=>begin('extract')],['Show or hide hidden files','⌘⇧.','eye',()=>toggleHidden()],['Mark all','⌘A','check',()=>markAll()],['Move tab to other panel','⌥⌘T','move',()=>{const P=S.panels[S.active],o=1-S.active;moveTab(S.active,P.tab,o,S.panels[o].tab+1)}],['Next tab','⌘⇧]','folder',()=>nextTab(1)],['Previous tab','⌘⇧[','folder',()=>nextTab(-1)],['Sort by name','⌃⌘1','up',()=>sortBy('n')],['Sort by extension','⌃⌘2','up',()=>sortBy('e')],['Sort by size','⌃⌘3','up',()=>sortBy('s')],['Sort by modified','⌃⌘4','up',()=>sortBy('d')],['Sort by created','⌃⌘5','up',()=>sortBy('c')],['Sort by kind','⌃⌘6','up',()=>sortBy('k')],['Sort by permissions','⌃⌘7','up',()=>sortBy('p')],['Show or hide Created column','','eye',()=>toggleCol('c')],['Show or hide Kind column','','eye',()=>toggleCol('k')],['Show or hide Permissions column','','eye',()=>toggleCol('p')],['Find duplicates','⌥⌘D','search',()=>findDupes()],['Find duplicates on this volume','','search',()=>say('Finds files with the same contents on this panel\'s volume, in a grouped results tab, in the real build.')],['Mark extra copies','','check',()=>markExtra()],['Set dates…','','edit',()=>setDates()],['Pause or resume job','','stop',()=>togglePause()],['Job queue','','folder',()=>ibOpen('queue',{i:0})],['Go to command line','⌘L','search',()=>$('cl').focus()],['Switch light or dark','⌘⇧L','eye',()=>theme()]];
+const CMDS=[['View beside','F3 or ⌘Y','eye',()=>viewer()],['Edit','F4 or ⌘E','edit',()=>edit()],['Copy to other panel','F5 or ⌘⇧C','copy',()=>begin('copy')],['Move to other panel','F6 or ⌘⇧M','move',()=>begin('move')],['New folder','F7 or ⌘⇧N','plus',()=>newFolder()],['New file','⇧F4 or ⌥⌘N','plus',()=>newFile()],['New link in other panel','⌥⌘L','plus',()=>newLink()],['Bookmarks','⌘D','folder',()=>ibOpen('bm',{i:0})],['Filter panel','⌘⇧F','search',()=>ibOpen('filter',{q:A().filter||''})],['Verify checksums','⌥⌘S','check',()=>verify()],['Get info','⌘I','file',()=>info(true)],['Find in viewer','/ or ⌥⌘F','search',()=>viewFind()],['Show all files below','⌘B','search',()=>say('Lists every file under this folder in a results tab in the real build.')],['Checksum (SHA-256)','','file',()=>say('Shows each file\'s SHA-256 in the viewer in the real build.')],['Share…','','file',()=>say('Opens the system share sheet, with AirDrop, in the real build.')],['Download now','','unpack',()=>say('Downloads iCloud files in the real build.')],['Remove download','','unpack',()=>say('Removes the local copy and leaves it in iCloud in the real build.')],['Connect to server','⌥⌘K','folder',()=>ibOpen('go',{q:'smb://'})],['Eject','⌥⌘E','up',()=>say('Ejects the volume this panel shows in the real build.')],['Enter archive password','⌥⌘P','archive',()=>say('Asks for the archive\'s password in the status bar in the real build.')],['Move to Trash','F8 or ⌘⌫','trash',()=>begin('trash')],['Multi-rename','⌘⇧R','rename',()=>startRename()],['Undo','⌘Z','rename',()=>undo()],['Rename this file','⇧F6 or ⌥⌘R','rename',()=>startIR()],['Show actions for this file','⇧F10 or ⌥⌘M','file',()=>cursorMenu()],['Find files','⌘F','search',()=>startFind()],['Mark by pattern','+','check',()=>markBy('+')],['Unmark by pattern','-','check',()=>markBy('-')],['Invert marks','*','check',()=>invert()],['Back','⌘[','up',()=>step('hist','fwd','No earlier folder.')],['Forward','⌘]','up',()=>step('fwd','hist','No later folder.')],['Go to path','⌘⇧G','folder',()=>ibOpen('go')],['Open Terminal here','⌘⇧T','term',()=>terminal()],['Copy path','⌥⌘C','copy',()=>copyPath()],['Compare and sync','⌘⇧D','compare',()=>startCompare()],['Free up space','⌘⇧K','pie',()=>startCleanup()],['Compress to other panel','⌘⇧P','archive',()=>begin('compress')],['Extract to other panel','⌘⇧U','unpack',()=>begin('extract')],['Show or hide hidden files','⌘⇧.','eye',()=>toggleHidden()],['Mark all','⌘A','check',()=>markAll()],['Move tab to other panel','⌥⌘T','move',()=>{const P=S.panels[S.active],o=1-S.active;moveTab(S.active,P.tab,o,S.panels[o].tab+1)}],['Next tab','⌘⇧]','folder',()=>nextTab(1)],['Previous tab','⌘⇧[','folder',()=>nextTab(-1)],['Sort by name','⌃⌘1','up',()=>sortBy('n')],['Sort by extension','⌃⌘2','up',()=>sortBy('e')],['Sort by size','⌃⌘3','up',()=>sortBy('s')],['Sort by modified','⌃⌘4','up',()=>sortBy('d')],['Sort by created','⌃⌘5','up',()=>sortBy('c')],['Sort by kind','⌃⌘6','up',()=>sortBy('k')],['Sort by permissions','⌃⌘7','up',()=>sortBy('p')],['Show or hide Created column','','eye',()=>toggleCol('c')],['Show or hide Kind column','','eye',()=>toggleCol('k')],['Show or hide Permissions column','','eye',()=>toggleCol('p')],['Find duplicates','⌥⌘D','search',()=>findDupes()],['Find duplicates on this volume','','search',()=>say('Finds files with the same contents on this panel\'s volume, in a grouped results tab, in the real build.')],['Mark extra copies','','check',()=>markExtra()],['Set dates…','','edit',()=>setDates()],['Pause or resume job','','stop',()=>togglePause()],['Job queue','','folder',()=>ibOpen('queue',{i:0})],['Go to command line','⌘L','search',()=>$('cl').focus()],['Commands','⌘⇧L','term',()=>ibOpen('cmds',{i:0})],...S.ucmds.map((u,n)=>[u[0],'','term',()=>ucGo(n)]),['Browse together','⌥⌘B','link',()=>together()],['Switch light or dark','⌃⌘L','eye',()=>theme()]];
 function cpDiff(on){const r=cpVis()[S.cp.cur];if(on&&(!r||r.dir||!r.l||!r.r))return;S.cp.diff=on;$('diff').classList.toggle('on',on);if(on)$('diffBody').textContent=`${full(r.l)}\n\n  ## Fixed            │  ## Fixed\n  - Update feed      │  - Sync on network\n                     │  - Update feed\n\nSample lines. Changes stay neutral, because nothing is copied or removed here.`}
 // Get Info, on a card over the panels. The details are sample values. Permissions and tags change at once in the real build.
 function info(on){const i=A().cur;if(on&&(!i||A().ro))return say(A().ro?'Copy this out of the archive to see its details.':'Move the cursor to a file first.');
@@ -729,20 +751,20 @@ function finishFolder(){const t=A(),v=$('nf').value.trim();if(!v)return say('Ent
 function markAll(){const t=A();shown(t).forEach(i=>t.marked.add(i));render()}
 function theme(){const r=document.documentElement;r.dataset.theme=r.dataset.theme==='light'?'dark':'light';render()}
 function toggleHidden(){S.hidden=!S.hidden;if(!S.hidden)S.panels.forEach(P=>P.tabs.forEach(t=>{[...t.marked].filter(isHid).forEach(i=>t.marked.delete(i));if(t.cur&&isHid(t.cur))t.cur=null}));render();say(S.hidden?'Showing hidden files.':'Hiding hidden files.')}
-function nextTab(d){const P=S.panels[S.active];P.tab=(P.tab+d+P.tabs.length)%P.tabs.length;render()}
+function nextTab(d){apart();const P=S.panels[S.active];P.tab=(P.tab+d+P.tabs.length)%P.tabs.length;render()}
 function sortBy(k){if(XC[k]&&!S.cols.includes(k))toggleCol(k);const t=A();t.sort=t.sort.k===k?{k,d:-t.sort.d}:{k,d:1};render()}
 function undo(){if(!S.undo)return say('Nothing to undo.');S.undo.forEach(u=>{u.i.n=u.n;u.i.e=u.e});S.undo=null;render();say('Rename undone.')}
 function mark(){const t=A(),i=t.cur;if(!i||i.up)return move(1);if(i.dir&&!i.calc)i.calc=[...i.n].reduce((s,c)=>s+c.charCodeAt(0)*88421,0);t.marked.has(i)?t.marked.delete(i):t.marked.add(i);move(1)}
 function find(){const t=A(),q=S.qs,hit=sortItems(shown(t).map(i=>({i})),t.sort).find(r=>full(r.i).toLowerCase().includes(q));if(hit)t.cur=hit.i;render()}
 
-const ACT={infoclose:()=>info(false),bmgo:d=>bmGo(+d.v),back:d=>{S.active=+d.p;step('hist','fwd','No earlier folder.')},forward:d=>{S.active=+d.p;step('fwd','hist','No later folder.')},ibrun:()=>ibRun(),ibcancel:()=>ibCancel(),menurun:d=>menuRun(+d.v),palette:()=>palette(true),view:viewer,edit,copy:()=>begin('copy'),move:()=>begin('move'),new:newFolder,trash:()=>begin('trash'),compress:()=>begin('compress'),extract:()=>begin('extract'),rename:startRename,compare:startCompare,cancel:()=>closeMode(),closeview:closeView,stop,
+const ACT={infoclose:()=>info(false),bmgo:d=>bmGo(+d.v),ucgo:d=>ucGo(+d.v),back:d=>{S.active=+d.p;step('hist','fwd','No earlier folder.')},forward:d=>{S.active=+d.p;step('fwd','hist','No later folder.')},ibrun:()=>ibRun(),ibcancel:()=>ibCancel(),menurun:d=>menuRun(+d.v),palette:()=>palette(true),view:viewer,edit,copy:()=>begin('copy'),move:()=>begin('move'),new:newFolder,trash:()=>begin('trash'),compress:()=>begin('compress'),extract:()=>begin('extract'),rename:startRename,compare:startCompare,cancel:()=>closeMode(),closeview:closeView,stop,
   fmt:d=>{S.op.items[0].e=d.v;render()},
   run:()=>S.mode==='rename'?applyRename():S.mode==='compare'?runSync():S.mode==='cleanup'?runCleanup():run(),
   clrow:d=>{S.cl.cur=+d.v;clLists()},cllane:d=>{S.cl.cur=+d.v;clToggle(+d.v)},empty:clAsk,clno:()=>{S.cl.ask=false;bar()},clempty:clEmpty,clgroup:d=>clGroup(d.v),clhome:d=>clHome(d.v==='true'),
-  conf:d=>{S.op.conf=d.v;render()},tab:d=>{S.panels[d.p].tab=+d.v;S.active=+d.p;render()},by:d=>{S.cp.by=d.v;cpAuto(S.cp);cpOpts();cpLists()},only:d=>cpOnly(d.v==='true'),
+  conf:d=>{S.op.conf=d.v;render()},tab:d=>{if(S.panels[d.p].tab!==+d.v)apart();S.panels[d.p].tab=+d.v;S.active=+d.p;render()},by:d=>{S.cp.by=d.v;cpAuto(S.cp);cpOpts();cpLists()},only:d=>cpOnly(d.v==='true'),
   sort:d=>{S.active=+d.p;sortBy(d.v)},palrun:d=>palRun(+d.v),cprow:d=>{S.cp.cur=+d.v;cpLists()},
   ibwhere:d=>ibWhere(d.v),pause:togglePause,queue:()=>ibOpen('queue',{i:0}),
-  tabnew:d=>{const P=S.panels[+d.p];P.tabs.splice(P.tab+1,0,{...P.tabs[P.tab],marked:new Set,hist:[],fwd:[]});P.tab++;S.active=+d.p;render()},
+  tabnew:d=>{apart();const P=S.panels[+d.p];P.tabs.splice(P.tab+1,0,{...P.tabs[P.tab],marked:new Set,hist:[],fwd:[]});P.tab++;S.active=+d.p;render()},
   tabclose:d=>{const P=S.panels[+d.p];if(P.tabs.length<2)return;const i=+d.v;P.tabs.splice(i,1);if(i<=P.tab)P.tab=Math.max(P.tab-1,0);render()},
   cplane:d=>{S.cp.cur=+d.v;const r=cpVis()[+d.v];if(r&&!r.dir)cpSet(r.act==='r'&&r.r?'l':r.l?'r':'l')}};
 document.addEventListener('dragstart',e=>{const b=e.target.closest?.('.tabs [draggable]');if(b)S.tabDrag=[+b.dataset.p,+b.dataset.v]});
@@ -764,12 +786,15 @@ addEventListener('keydown',e=>{
   if(c&&lk==='k'){stop();return sh?S.pal?null:startCleanup():palette(!S.pal)}
   if(c&&e.altKey&&S.mode==='browse'&&!S.ib&&(lk==='t'||k==='['||k===']')){stop();const P=S.panels[S.active],o=1-S.active;return lk==='t'?moveTab(S.active,P.tab,o,S.panels[o].tab+1):moveTab(S.active,P.tab,S.active,Math.max(P.tab+(k===']'?2:-1),0))}
   if(c&&S.ib?.kind==='find'&&'123'.includes(k)){stop();return ibWhere(['here','vol','all'][k-1])}
-  if(c&&sh&&lk==='l'){stop();return theme()}
+  if(c&&e.ctrlKey&&lk==='l'){stop();return theme()}
+  if(c&&sh&&lk==='l'&&S.mode==='browse'&&!S.ib){stop();return ibOpen('cmds',{i:0})}
+  if(c&&e.altKey&&e.code==='KeyB'&&S.mode==='browse'&&!S.ib){stop();return together()}
   if(S.menu){const m=S.menu,n=m.acts.length;if(k==='Escape'){stop();closeMenu()}else if(k==='ArrowDown'||k==='ArrowUp'){stop();m.i=(m.i+(k==='ArrowDown'?1:n-1))%n;drawMenu()}else if(k==='Enter'){stop();menuRun(m.i)}return}
   if(S.info)return infoKey(e);
   if(e.target.id==='vfIn'){if(k==='Enter'){stop();viewNext(sh)}else if(k==='Escape'){stop();S.vf=null;render()}return}
   if(S.pal){if(k==='Escape')palette(false);else if(k==='ArrowDown'||k==='ArrowUp'){stop();const n=palHits().length;if(n){S.pal.i=(S.pal.i+(k==='ArrowDown'?1:n-1))%n;palList()}}else if(k==='Enter')palRun(S.pal.i);return}
   if(S.ib?.kind==='bm')return bmKey(e);
+  if(S.ib?.kind==='cmds')return ucKey(e);
   if(S.ib?.kind==='queue')return qKey(e);
   if(S.ib){if(k==='Enter'){stop();ibRun()}else if(k==='Escape'){stop();ibCancel()}return}
   if(e.target.id==='ir'){if(k==='Enter'){stop();finishIR()}else if(k==='Escape'){S.ir=null;render()}return}

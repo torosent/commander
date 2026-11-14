@@ -43,6 +43,12 @@ public final class Workspace {
     public private(set) var bookmarkBar: BookmarkBar?
     /// The job queue's list while it's open in the status bar: which waiting job is chosen.
     public private(set) var queueChosen: Int?
+    /// Shell lines kept under a name, from Settings. Kept by the app between launches.
+    public private(set) var userCommands: [UserCommand] = []
+    /// The commands list while it's open in the status bar: which one is chosen.
+    public private(set) var userCommandChosen: Int?
+    /// True while opening a folder in one panel opens the folder of the same name in the other.
+    public private(set) var isBrowsingTogether = false
     /// The archive whose password is being typed in the status bar.
     public private(set) var passwordArchive: URL?
     /// The Get Info card, over the panels.
@@ -60,6 +66,13 @@ public final class Workspace {
     @ObservationIgnored public var desktop = Desktop()
     @ObservationIgnored public var saveBookmarks: ([URL]) -> Void = { _ in }
     @ObservationIgnored public var saveColumns: ([ExtraColumn]) -> Void = { _ in }
+    @ObservationIgnored public var saveUserCommands: ([UserCommand]) -> Void = { _ in }
+    /// Set while the other panel follows a step, so its own move isn't taken for a jump.
+    @ObservationIgnored private var isFollowing = false
+    /// The other panel's steps, one after another, as each may wait for a listing.
+    @ObservationIgnored private var following: Task<Void, Never>?
+    /// How long a step waits for the other panel to finish listing before the pairing ends. Tests shorten it.
+    @ObservationIgnored var followLimit = Duration.seconds(3)
     @ObservationIgnored private var bookmarkCheck: Task<Void, Never>?
     /// The window's, handed over by the table.
     @ObservationIgnored public weak var undoManager: UndoManager?
@@ -115,7 +128,7 @@ public final class Workspace {
     /// True while a bar or an inline edit is open, which another bar shouldn't open on top of.
     /// The keys reach these even when `isTyping` holds the menus back.
     private var hasOpenField: Bool {
-        patternBar != nil || isGoingToPath || isFindBarOpen || compareChoice != nil || passwordArchive != nil || filterPanel != nil || bookmarkBar != nil || queueChosen != nil || panels.contains { $0.edit != nil }
+        patternBar != nil || isGoingToPath || isFindBarOpen || compareChoice != nil || passwordArchive != nil || filterPanel != nil || bookmarkBar != nil || queueChosen != nil || userCommandChosen != nil || panels.contains { $0.edit != nil }
     }
 
     public var isFindBarOpen: Bool { find?.isBarOpen == true }
@@ -970,6 +983,12 @@ public final class Workspace {
             }
             return
         }
+        runShell(text, arguments: ["-lc", text], environment: nil)
+    }
+
+    /// Runs through the login shell in the active panel's folder, and shows any output in the viewer.
+    /// `text` names it while it runs and afterwards.
+    private func runShell(_ text: String, arguments: [String], environment: [String: String]?) {
         guard runningCommand == nil else { return say("A command is already running.") }
         let output = FileManager.default.temporaryDirectory.appending(path: "commander-output-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: output.path, contents: nil),
@@ -979,7 +998,8 @@ public final class Workspace {
         let process = Process()
         process.executableURL = URL(filePath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
         // A login shell, because an app started from the Dock doesn't get the user's PATH.
-        process.arguments = ["-lc", text]
+        process.arguments = arguments
+        if let environment { process.environment = environment }
         process.currentDirectoryURL = active.realFolder
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = handle
@@ -1132,6 +1152,110 @@ public final class Workspace {
         saveBookmarks(bookmarks)
         bookmarkBar?.chosen = max(min(index, bookmarks.count - 1), 0)
         say("Removed the bookmark for \(gone.lastPathComponent).")
+    }
+
+    // MARK: User commands
+
+    public func loadUserCommands(_ commands: [UserCommand]) {
+        userCommands = commands
+    }
+
+    /// From Settings, as typed, since it saves on each keystroke.
+    public func setUserCommands(_ commands: [UserCommand]) {
+        userCommands = commands
+        saveUserCommands(userCommands)
+        if let chosen = userCommandChosen { userCommandChosen = min(chosen, max(userCommands.count - 1, 0)) }
+    }
+
+    public func beginUserCommands() {
+        guard !hasOpenField, pending == nil else { return }
+        userCommandChosen = 0
+    }
+
+    public func stepUserCommand(by delta: Int) {
+        guard !userCommands.isEmpty else { return }
+        userCommandChosen = ((userCommandChosen ?? 0) + delta + userCommands.count) % userCommands.count
+    }
+
+    public func closeUserCommands() {
+        userCommandChosen = nil
+        returnFocus()
+    }
+
+    /// Runs a command, by its place in the list. It's the user's own line, so nothing here can preview or undo it.
+    public func runUserCommand(_ index: Int) {
+        guard userCommands.indices.contains(index) else { return }
+        if userCommandChosen != nil { closeUserCommands() }
+        var command = userCommands[index]
+        command.name = command.name.trimmingCharacters(in: .whitespaces)
+        command.line = command.line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !command.line.isEmpty else { return say("\(command.name.isEmpty ? "That command" : command.name) has no line to run. Add one in Settings.") }
+        guard !active.isInsideArchive else { return say("Files in an archive have no path a shell can use. Extract them first.") }
+        let other = panels[1 - activeIndex]
+        let file = active.cursorEntry.flatMap { $0.isParent ? nil : $0.url }
+        // Inside an archive the other panel has no folder a shell could write to, and the archive's own folder would mislead.
+        let launch = command.launch(file: file, folder: active.realFolder, other: other.isInsideArchive ? nil : other.realFolder, selection: active.selectionEntries.map(\.url))
+        runShell(command.title, arguments: launch.arguments, environment: launch.environment)
+    }
+
+    // MARK: Browse Together
+
+    public func toggleBrowseTogether() {
+        if isBrowsingTogether { return stopBrowsingTogether("Browse Together is off.") }
+        guard !panels.contains(where: \.isResults) else { return say("Browse Together needs a folder in both panels, not results.") }
+        isBrowsingTogether = true
+        say("Browse Together is on. Opening a folder here opens the one of the same name in the other panel.")
+    }
+
+    private func stopBrowsingTogether(_ reason: String) {
+        isBrowsingTogether = false
+        following?.cancel()
+        following = nil
+        say(reason)
+    }
+
+    /// Called whenever a panel shows another folder or tab. A step is followed by the other panel. Anything else
+    /// is a jump, after which the two folders no longer correspond, so the pairing ends.
+    func panelMoved(_ panel: Panel, step: PanelStep?) {
+        guard isBrowsingTogether, !isFollowing else { return }
+        guard let step else { return stopBrowsingTogether("Browse Together ended, because a panel went somewhere else.") }
+        guard let other = panels.first(where: { $0 !== panel }) else { return }
+        let previous = following
+        following = Task {
+            await previous?.value
+            // The other panel may still be listing its last step, and the name is looked for in what it lists.
+            // A sleeping network drive can take minutes, and the panels mustn't sit apart while the mark says they're paired.
+            let deadline = ContinuousClock.now + followLimit
+            while other.isLoading, isBrowsingTogether, !Task.isCancelled {
+                guard ContinuousClock.now < deadline else {
+                    return stopBrowsingTogether("Browse Together ended, because the other panel is taking too long to list its folder.")
+                }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard isBrowsingTogether, !Task.isCancelled else { return }
+            switch step {
+            case .up:
+                guard let parent = other.tab.parent else { return stopBrowsingTogether("Browse Together ended, because the other panel can't go up.") }
+                follow { other.navigate(to: parent, cursor: other.location) }
+            case .into(let name):
+                guard let folder = other.folder(named: name) else {
+                    return stopBrowsingTogether("Browse Together ended, because the other panel has no folder named \(name).")
+                }
+                follow { other.navigate(to: folder.url) }
+            }
+        }
+    }
+
+    private func follow(_ move: () -> Void) {
+        isFollowing = true
+        defer { isFollowing = false }
+        move()
+    }
+
+    /// Waits for the other panel to follow. Used by tests.
+    public func followed() async {
+        await following?.value
+        for panel in panels { await panel.loaded() }
     }
 
     // MARK: Job queue
@@ -1585,6 +1709,7 @@ public final class Panel {
     }
 
     private func replaceLocation(with url: URL) {
+        workspace?.panelMoved(self, step: nil)
         tabs[tabIndex].relocate(to: url)
         load(cursor: nil)
     }
@@ -1860,9 +1985,14 @@ public final class Panel {
     // MARK: Navigation
 
     public func navigate(to url: URL, cursor: URL? = nil) {
+        go(to: url, cursor: cursor, step: nil)
+    }
+
+    /// `step` says Browse Together may follow this move, rather than taking it for a jump.
+    private func go(to url: URL, cursor: URL?, step: PanelStep?) {
         tabs[tabIndex].go(to: url, from: cursorEntry?.url)
         leaveFolder()
-        show(cursor: cursor)
+        show(cursor: cursor, step: step)
     }
 
     /// Marks and sizes belong to one visit, so nothing carries into another folder.
@@ -1881,7 +2011,7 @@ public final class Panel {
         isMeasuring = false
     }
 
-    private func show(cursor: URL?) {
+    private func show(cursor: URL?, step: PanelStep? = nil) {
         endSearch()
         // A name being typed belongs to the folder it was started in.
         if edit != nil {
@@ -1889,6 +2019,7 @@ public final class Panel {
             workspace?.returnFocus()
         }
         workspace?.folderChanged(in: self)
+        workspace?.panelMoved(self, step: step)
         tabs[tabIndex].entries = []
         tabs[tabIndex].failure = nil
         rows = []
@@ -1906,7 +2037,7 @@ public final class Panel {
         } else if entry.isParent {
             goUp()
         } else if entry.opensAsFolder || (asFolder && entry.isDirectory) || (!isInsideArchive && entry.isArchive) {
-            navigate(to: entry.url)
+            go(to: entry.url, cursor: nil, step: .into(entry.fileName))
         } else if isInsideArchive {
             workspace?.openInArchive(entry)
         } else {
@@ -1916,7 +2047,17 @@ public final class Panel {
 
     public func goUp() {
         guard let parent = tab.parent else { return }
-        navigate(to: parent, cursor: location)
+        go(to: parent, cursor: location, step: .up)
+    }
+
+    /// A folder, or an archive that opens like one, here with this name, as this panel's volume matches names:
+    /// exactly where case matters, and otherwise ignoring case. Inside an archive, case always matters, and
+    /// an archive within it doesn't open.
+    func folder(named name: String) -> FileEntry? {
+        let folders = tab.entries.filter { !$0.isParent && ($0.isDirectory || !isInsideArchive && $0.isArchive) }
+        if let exact = folders.first(where: { $0.fileName == name }) { return exact }
+        let ignoresCase = !isInsideArchive && (try? location.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames == false
+        return ignoresCase ? folders.first { $0.fileName.caseInsensitiveCompare(name) == .orderedSame } : nil
     }
 
     public func goBack() {
@@ -2367,4 +2508,10 @@ public final class Panel {
             rebuildRows(cursor: cursor)
         }
     }
+}
+
+/// A move Browse Together follows: into a folder of this name, or up to the enclosing one.
+enum PanelStep {
+    case into(String)
+    case up
 }

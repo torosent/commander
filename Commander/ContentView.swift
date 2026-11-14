@@ -116,63 +116,75 @@ private struct StatusBar: View {
     let workspace: Workspace
 
     var body: some View {
-        Group {
-            if let session = workspace.renameSession {
-                RenameBar(workspace: workspace, session: session)
-            } else if let session = workspace.compareSession, workspace.jobs.current == nil {
-                CompareBar(workspace: workspace, session: session)
-            } else if let choice = workspace.compareChoice {
-                CompareChoiceBar(workspace: workspace, choice: choice)
-            } else if let pending = workspace.pending, let draft = pending.archive {
-                CompressBar(workspace: workspace, pending: pending, draft: draft)
-            } else if let pending = workspace.pending, let draft = pending.dates {
-                DatesBar(workspace: workspace, pending: pending, draft: draft)
-            } else if let pending = workspace.pending {
-                OperationBar(workspace: workspace, pending: pending)
-            } else if let session = workspace.cleanupSession, workspace.jobs.current == nil {
-                CleanupBar(workspace: workspace, session: session)
-            } else if let bar = workspace.bookmarkBar {
-                BookmarksBar(workspace: workspace, bar: bar)
-            } else if let chosen = workspace.queueChosen {
-                QueueBar(workspace: workspace, chosen: chosen)
-            } else if let panel = workspace.filterPanel {
-                FilterBar(workspace: workspace, panel: panel)
-            } else if let archive = workspace.passwordArchive {
-                PasswordBar(workspace: workspace, archive: archive)
-            } else if workspace.isGoingToPath {
-                GoToBar(workspace: workspace)
-            } else if let bar = workspace.patternBar {
-                PatternEntryBar(workspace: workspace, bar: bar).id(bar.id)
-            } else if let session = workspace.find, session.isBarOpen {
-                FindBar(workspace: workspace, session: session)
-            } else if let job = workspace.jobs.current {
-                JobBar(workspace: workspace, job: job)
-            } else if let command = workspace.runningCommand {
-                HStack(spacing: 12) {
-                    Text("Running").fontWeight(.semibold).foregroundStyle(Theme.ink)
-                    Text(command).font(.system(size: 12, design: .monospaced)).lineLimit(1)
-                    Spacer()
-                    Button("Stop", action: workspace.stopCommand)
+        HStack(spacing: 12) {
+            Group {
+                if let session = workspace.renameSession {
+                    RenameBar(workspace: workspace, session: session)
+                } else if let session = workspace.compareSession, workspace.jobs.current == nil {
+                    CompareBar(workspace: workspace, session: session)
+                } else if let choice = workspace.compareChoice {
+                    CompareChoiceBar(workspace: workspace, choice: choice)
+                } else if let pending = workspace.pending, let draft = pending.archive {
+                    CompressBar(workspace: workspace, pending: pending, draft: draft)
+                } else if let pending = workspace.pending, let draft = pending.dates {
+                    DatesBar(workspace: workspace, pending: pending, draft: draft)
+                } else if let pending = workspace.pending {
+                    OperationBar(workspace: workspace, pending: pending)
+                } else if let session = workspace.cleanupSession, workspace.jobs.current == nil {
+                    CleanupBar(workspace: workspace, session: session)
+                } else if let bar = workspace.bookmarkBar {
+                    BookmarksBar(workspace: workspace, bar: bar)
+                } else if let chosen = workspace.userCommandChosen {
+                    CommandsBar(workspace: workspace, chosen: chosen)
+                } else if let chosen = workspace.queueChosen {
+                    QueueBar(workspace: workspace, chosen: chosen)
+                } else if let panel = workspace.filterPanel {
+                    FilterBar(workspace: workspace, panel: panel)
+                } else if let archive = workspace.passwordArchive {
+                    PasswordBar(workspace: workspace, archive: archive)
+                } else if workspace.isGoingToPath {
+                    GoToBar(workspace: workspace)
+                } else if let bar = workspace.patternBar {
+                    PatternEntryBar(workspace: workspace, bar: bar).id(bar.id)
+                } else if let session = workspace.find, session.isBarOpen {
+                    FindBar(workspace: workspace, session: session)
+                } else if let job = workspace.jobs.current {
+                    JobBar(workspace: workspace, job: job)
+                } else if let command = workspace.runningCommand {
+                    HStack(spacing: 12) {
+                        Text("Running").fontWeight(.semibold).foregroundStyle(Theme.ink)
+                        Text(command).font(.system(size: 12, design: .monospaced)).lineLimit(1)
+                        Spacer()
+                        Button("Stop", action: workspace.stopCommand)
+                    }
+                } else if let report = workspace.report {
+                    HStack(spacing: 12) {
+                        Text(report.summary).foregroundStyle(Theme.ink).lineLimit(1)
+                        Spacer()
+                        Button("Dismiss", action: workspace.dismissReport)
+                    }
+                } else if let message = workspace.message {
+                    HStack {
+                        Text(message).foregroundStyle(Theme.ink)
+                        Spacer()
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        Text("Tab switches panel")
+                        Text("Space marks")
+                        Text("Type to find")
+                        Text("F3 previews")
+                        Spacer()
+                    }
                 }
-            } else if let report = workspace.report {
-                HStack(spacing: 12) {
-                    Text(report.summary).foregroundStyle(Theme.ink).lineLimit(1)
-                    Spacer()
-                    Button("Dismiss", action: workspace.dismissReport)
-                }
-            } else if let message = workspace.message {
-                HStack {
-                    Text(message).foregroundStyle(Theme.ink)
-                    Spacer()
-                }
-            } else {
-                HStack(spacing: 12) {
-                    Text("Tab switches panel")
-                    Text("Space marks")
-                    Text("Type to find")
-                    Text("F3 previews")
-                    Spacer()
-                }
+            }
+            if workspace.isBrowsingTogether {
+                // Stays in view whatever else the bar shows, so the panels never move together unnoticed.
+                Label("Together", systemImage: "link")
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize()
+                    .help("Browse Together is on. ⌥⌘B turns it off.")
+                    .accessibilityLabel("Browse Together is on")
             }
         }
         .foregroundStyle(Theme.dim)
@@ -633,81 +645,144 @@ private struct FilterBar: View {
     }
 }
 
-/// Folders to jump to. Digits go straight there, A adds this folder and X removes the chosen one.
-private struct BookmarksBar: View {
-    let workspace: Workspace
-    let bar: BookmarkBar
+/// A list in the status bar as a row of chips. The arrows choose, Return or a digit from 1 to 9 picks, Esc closes,
+/// and `letter` takes any other key the list has, returning false for keys it doesn't.
+private struct ChipBar<Label: View, Extra: View>: View {
+    let symbol: String
+    let title: String
+    let empty: String
+    let hint: String
+    let count: Int
+    let chosen: Int
+    let help: (Int) -> String
+    let spoken: (Int) -> String
+    let step: (Int) -> Void
+    let pick: (Int) -> Void
+    let close: () -> Void
+    var letter: (String) -> Bool = { _ in false }
+    @ViewBuilder let label: (Int, Bool) -> Label
+    @ViewBuilder let extra: () -> Extra
 
     @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "bookmark").foregroundStyle(Theme.ink).accessibilityHidden(true)
-            Text("Bookmarks").fontWeight(.semibold).foregroundStyle(Theme.ink)
-            if workspace.bookmarks.isEmpty {
-                Text("None yet. Press A to bookmark this folder.")
+            Image(systemName: symbol).foregroundStyle(Theme.ink).accessibilityHidden(true)
+            Text(title).fontWeight(.semibold).foregroundStyle(Theme.ink)
+            if count == 0 {
+                Text(empty)
             } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: 4) {
-                        ForEach(Array(workspace.bookmarks.enumerated()), id: \.offset) { index, url in
-                            chip(index, url)
-                        }
+                        ForEach(0..<count, id: \.self, content: chip)
                     }
                 }
                 .scrollIndicators(.never)
             }
             Spacer(minLength: 8)
-            Text("1–9 go · A add · X remove").lineLimit(1).fixedSize()
-            Button("Done  esc", action: workspace.closeBookmarks)
+            Text(hint).lineLimit(1).fixedSize()
+            extra()
+            Button("Done  esc", action: close)
         }
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
         .onKeyPress(phases: .down, action: handle)
         .onAppear { DispatchQueue.main.async { isFocused = true } }
-        .onChange(of: bar.chosen) { _, chosen in
-            if workspace.bookmarks.indices.contains(chosen) { Announcement.say(label(chosen, workspace.bookmarks[chosen])) }
+        .onChange(of: chosen) { _, chosen in
+            if (0..<count).contains(chosen) { Announcement.say(spoken(chosen)) }
         }
     }
 
-    private func chip(_ index: Int, _ url: URL) -> some View {
-        let isChosen = index == bar.chosen
-        let isMissing = bar.missing.contains(url.path)
-        return Button { workspace.goToBookmark(index) } label: {
-            Text(index < 9 ? "\(index + 1)  \(url.lastPathComponent)" : url.lastPathComponent)
+    private func chip(_ index: Int) -> some View {
+        let isChosen = index == chosen
+        return Button { pick(index) } label: {
+            label(index, isChosen)
                 .lineLimit(1)
-                .foregroundStyle(isChosen ? Color(nsColor: Palette.cursorInk) : isMissing ? Theme.dim : Theme.ink)
                 .padding(.horizontal, 8)
                 .frame(height: 22)
                 .background(isChosen ? Theme.cursor : .clear, in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
-        .help((url.path as NSString).abbreviatingWithTildeInPath)
-        .accessibilityLabel(label(index, url))
+        .help(help(index))
+        .accessibilityLabel(spoken(index))
         .accessibilityAddTraits(isChosen ? .isSelected : [])
-    }
-
-    private func label(_ index: Int, _ url: URL) -> String {
-        "\(url.lastPathComponent), \(url.path)" + (bar.missing.contains(url.path) ? ", not there now" : "")
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
         switch press.key {
-        case .leftArrow, .upArrow: workspace.stepBookmark(by: -1)
-        case .rightArrow, .downArrow: workspace.stepBookmark(by: 1)
-        case .return: workspace.goToBookmark(bar.chosen)
-        case .escape: workspace.closeBookmarks()
+        case .leftArrow, .upArrow: step(-1)
+        case .rightArrow, .downArrow: step(1)
+        case .return: pick(chosen)
+        case .escape: close()
         default:
-            switch press.characters.lowercased() {
-            case "a": workspace.addBookmark()
-            case "x": workspace.removeBookmark()
-            case let digit where digit.count == 1 && ("1"..."9").contains(digit):
-                workspace.goToBookmark(Int(digit)! - 1)
-            default: return .ignored
+            if let digit = Int(press.characters), (1...9).contains(digit) {
+                pick(digit - 1)
+            } else if !letter(press.characters.lowercased()) {
+                return .ignored
             }
         }
         return .handled
+    }
+}
+
+/// Folders to jump to. Digits go straight there, A adds this folder and X removes the chosen one.
+private struct BookmarksBar: View {
+    let workspace: Workspace
+    let bar: BookmarkBar
+
+    var body: some View {
+        let urls = workspace.bookmarks
+        ChipBar(
+            symbol: "bookmark", title: "Bookmarks", empty: "None yet. Press A to bookmark this folder.", hint: "1–9 go · A add · X remove",
+            count: urls.count, chosen: bar.chosen,
+            help: { (urls[$0].path as NSString).abbreviatingWithTildeInPath },
+            spoken: { "\(urls[$0].lastPathComponent), \(urls[$0].path)" + (bar.missing.contains(urls[$0].path) ? ", not there now" : "") },
+            step: { workspace.stepBookmark(by: $0) }, pick: { workspace.goToBookmark($0) }, close: { workspace.closeBookmarks() },
+            letter: { key in
+                switch key {
+                case "a": workspace.addBookmark()
+                case "x": workspace.removeBookmark()
+                default: return false
+                }
+                return true
+            }
+        ) { index, isChosen in
+            Text(index < 9 ? "\(index + 1)  \(urls[index].lastPathComponent)" : urls[index].lastPathComponent)
+                .foregroundStyle(isChosen ? Color(nsColor: Palette.cursorInk) : bar.missing.contains(urls[index].path) ? Theme.dim : Theme.ink)
+        } extra: {
+            EmptyView()
+        }
+    }
+}
+
+/// Shell lines kept under a name. Digits run one at once, so each shows its line before the key is pressed.
+private struct CommandsBar: View {
+    let workspace: Workspace
+    let chosen: Int
+
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        let commands = workspace.userCommands
+        ChipBar(
+            symbol: "apple.terminal", title: "Commands", empty: "None yet. Add one in Settings.", hint: "1–9 run · ↩ run chosen",
+            count: commands.count, chosen: chosen,
+            help: { commands[$0].line },
+            spoken: { "\(commands[$0].title), runs \(commands[$0].line)" },
+            step: { workspace.stepUserCommand(by: $0) }, pick: { workspace.runUserCommand($0) }, close: { workspace.closeUserCommands() }
+        ) { index, isChosen in
+            let ink = isChosen ? Color(nsColor: Palette.cursorInk) : Theme.ink
+            HStack(spacing: 6) {
+                Text(index < 9 ? "\(index + 1)  \(commands[index].name)" : commands[index].name).foregroundStyle(ink)
+                Text(commands[index].line)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(isChosen ? ink : Theme.dim)
+            }
+        } extra: {
+            Button("Settings…") { openSettings() }
+        }
     }
 }
 
