@@ -25,10 +25,13 @@ public struct DateChange: Sendable {
 public struct DateDraft: Equatable, Sendable {
     public var created: String
     public var modified: String
+    /// Shown in the empty fields, as a date to start from. Never set unless typed.
+    public var hint: String
 
-    public init(created: String = "", modified: String = "") {
+    public init(created: String = "", modified: String = "", hint: String = "") {
         self.created = created
         self.modified = modified
+        self.hint = hint
     }
 }
 

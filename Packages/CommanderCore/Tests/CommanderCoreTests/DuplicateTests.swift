@@ -55,6 +55,20 @@ private func groups(_ root: URL, hidden: Bool = false) -> [[String]] {
         #expect(groups(temp.url) == [["a1", "a2"], ["b1", "b2", "b3"]])
     }
 
+    @Test func aLargeSetThatOnlyStartsAlikeIsSortedByWholeHash() throws {
+        let temp = try TempFolder()
+        let start = random(DuplicateFinder.prefixSize)
+        let (endA, endB, endC) = (random(100), random(100), random(100))
+        // Whichever file the first pass starts from, more than eight are left over, so those are hashed in full.
+        for index in 0..<3 { try write(temp, "a\(index)", start + endA) }
+        for index in 0..<5 { try write(temp, "b\(index)", start + endB) }
+        for index in 0..<5 { try write(temp, "c\(index)", start + endC) }
+        for index in 0..<3 { try write(temp, "d\(index)", start + random(100)) }
+        let found = groups(temp.url)
+        #expect(found.map(\.count).sorted() == [3, 5, 5])
+        #expect(found.allSatisfy { group in group.allSatisfy { $0.hasPrefix(String(group[0].prefix(1))) } })
+    }
+
     @Test func hardLinksAreOneFile() throws {
         let temp = try TempFolder()
         let data = random(500)

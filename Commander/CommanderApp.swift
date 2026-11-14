@@ -148,7 +148,7 @@ private struct BrowseCommands: Commands {
             operationButton("Delete Permanently…", .delete).keyboardShortcut(.delete, modifiers: [.command, .option])
             Divider()
             Button(workspace.jobs.current?.isPaused == true ? "Resume Job" : "Pause Job", action: workspace.togglePause)
-                .disabled(workspace.jobs.current == nil)
+                .disabled(workspace.jobs.current?.isPaused != true && workspace.jobs.current?.canPause != true)
             Button("Job Queue…", action: workspace.beginQueue)
                 .disabled(workspace.isTyping || (workspace.jobs.current == nil && workspace.jobs.waiting.isEmpty))
             Button("Stop Job", action: workspace.jobs.stopCurrent).disabled(workspace.jobs.current == nil)

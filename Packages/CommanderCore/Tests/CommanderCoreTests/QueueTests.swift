@@ -115,6 +115,19 @@ private func hidden(in folder: URL) -> [String] {
         #expect(!FileNames.exists(temp.url.appending(path: "b/two")))
     }
 
+    @Test func aJobWithoutSafePointsRefusesToPause() async throws {
+        let temp = try TempFolder()
+        let file = try temp.file("a/one", bytes: 10)
+        let app = Workspace(left: try temp.folder("a"), right: try temp.folder("b"))
+        let preview = OperationPreview.compress([LocalSource.entry(file)!], to: temp.url.appending(path: "b/one.zip"))
+        app.jobs.add(preview, choice: .replace)
+        #expect(app.jobs.current?.canPause == false)
+        app.togglePause()
+        #expect(app.jobs.current?.isPaused == false)
+        #expect(app.message?.hasSuffix("can't stop halfway, so it can't be paused. Stop it, or let it finish.") == true)
+        await app.jobs.finished()
+    }
+
     @Test func stoppingAPausedJobEndsIt() async throws {
         let temp = try TempFolder()
         let queue = JobQueue()

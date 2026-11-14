@@ -159,25 +159,48 @@ public struct DuplicateFinder: Sendable {
         return (kept.entries, kept.duplicates, outcome)
     }
 
-    /// Splits files that start alike into sets that are alike to the last byte.
+    /// Splits files that start alike into sets that are alike to the last byte, comparing one against the rest
+    /// at a time. Most sets are all copies, which one pass settles. Many left after that pass differ only near
+    /// their ends, and further passes would read them again and again, so they're sorted by a hash of each whole
+    /// file first, which reads each once. Files with matching hashes are still compared byte for byte.
     private func sameContents(_ files: [URL], _ outcome: inout FindOutcome) -> [[URL]] {
-        var left = files
-        var sets: [[URL]] = []
-        while left.count > 1, !control.isCancelled {
-            let first = left.removeFirst()
-            var same = [first]
-            var different: [URL] = []
-            for other in left {
-                switch try? TreeComparer.sameBytes(first, other, control: control) {
-                case true?: same.append(other)
-                case false?: different.append(other)
-                case nil: outcome.unreadable += 1
-                }
+        let (first, rest) = split(files, &outcome)
+        var sets = first.count > 1 ? [first] : []
+        for var group in rest.count > 8 ? hashed(rest, &outcome) : [rest] {
+            while group.count > 1, !control.isCancelled {
+                let (same, different) = split(group, &outcome)
+                if same.count > 1 { sets.append(same) }
+                group = different
             }
-            if same.count > 1 { sets.append(same) }
-            left = different
         }
         return sets
+    }
+
+    /// The first file with every file that matches it, and the files that don't.
+    private func split(_ files: [URL], _ outcome: inout FindOutcome) -> (same: [URL], different: [URL]) {
+        guard let first = files.first else { return ([], []) }
+        var same = [first]
+        var different: [URL] = []
+        for other in files.dropFirst() where !control.isCancelled {
+            switch try? TreeComparer.sameBytes(first, other, control: control) {
+            case true?: same.append(other)
+            case false?: different.append(other)
+            case nil: outcome.unreadable += 1
+            }
+        }
+        return (same, different)
+    }
+
+    private func hashed(_ files: [URL], _ outcome: inout FindOutcome) -> [[URL]] {
+        var byHash: [String: [URL]] = [:]
+        for file in files where !control.isCancelled {
+            guard let hash = Checksum.sha256(file, control: control) else {
+                outcome.unreadable += 1
+                continue
+            }
+            byHash[hash, default: []].append(file)
+        }
+        return byHash.values.filter { $0.count > 1 }
     }
 
     /// Walks with Find's rules: hidden files as the panel shows them, packages closed, other volumes and the

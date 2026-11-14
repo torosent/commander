@@ -228,6 +228,8 @@ private struct JobBar: View {
                     .accessibilityHint("Shows the jobs waiting to run")
             }
             Button(job.isPaused ? "Resume" : "Pause", action: workspace.togglePause)
+                .disabled(!job.isPaused && !job.canPause)
+                .help(job.canPause ? "" : "This job can't stop halfway, so it can't be paused")
             Button("Stop", action: workspace.jobs.stopCurrent)
         }
     }
@@ -413,7 +415,8 @@ private struct DatesBar: View {
                 .fontWeight(.semibold).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
             field("Modified", \.modified, .modified)
             field("Created", \.created, .created)
-            Text(workspace.datesProblem ?? "Blank leaves it as it is · Tab moves").foregroundStyle(Theme.dim).lineLimit(1)
+            Text(workspace.datesProblem.map { "\($0) Blank leaves a date as it is." } ?? "Blank leaves it as it is · Tab moves")
+                .foregroundStyle(Theme.dim).lineLimit(1)
             Spacer()
             Button("Cancel", action: workspace.cancelOperation)
             Button("Set Dates  ↩", action: workspace.runOperation)
@@ -434,7 +437,7 @@ private struct DatesBar: View {
                     next[keyPath: path] = text
                     workspace.updateDates(next)
                 }
-            ), prompt: Text("unchanged"))
+            ), prompt: Text(draft.hint.isEmpty ? "unchanged" : draft.hint))
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 12, design: .monospaced))
             .labelsHidden()
@@ -737,7 +740,9 @@ private struct QueueBar: View {
                 .scrollIndicators(.never)
             }
             Spacer(minLength: 8)
-            Text("P pause · F first · X cancel").lineLimit(1).fixedSize()
+            // P is offered only where it works, since a refusal would land behind this bar.
+            Text(workspace.jobs.current.map { $0.isPaused || $0.canPause } == true ? "P pause · F first · X cancel" : "F first · X cancel")
+                .lineLimit(1).fixedSize()
             Button("Done  esc", action: workspace.closeQueue)
         }
         .focusable()
@@ -770,7 +775,7 @@ private struct QueueBar: View {
         case .escape: workspace.closeQueue()
         default:
             switch press.characters.lowercased() {
-            case "p": workspace.togglePause()
+            case "p" where workspace.jobs.current.map({ $0.isPaused || $0.canPause }) == true: workspace.togglePause()
             case "f": workspace.moveChosenJobToFront()
             case "x": workspace.cancelChosenJob()
             default: return .ignored

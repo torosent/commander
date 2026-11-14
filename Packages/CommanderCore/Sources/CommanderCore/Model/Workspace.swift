@@ -352,7 +352,8 @@ public final class Workspace {
         return FileNames.exists(folder.appending(path: draft.fileName)) ? "\(draft.fileName) already exists there." : nil
     }
 
-    /// Opens the dates bar for the selection, starting from the cursor's modified date. Nothing changes until it runs.
+    /// Opens the dates bar for the selection, with both fields blank and the cursor's modified date as a hint.
+    /// A filled field would change that date for every marked file, even one only the other field was meant for.
     public func beginSetDates() {
         guard pending == nil, planning == nil, !hasOpenField else { return }
         guard !active.isInsideArchive else { return say(OperationRefusal.readOnlyArchive.message) }
@@ -361,7 +362,7 @@ public final class Workspace {
         guard !sources.isEmpty else { return say(OperationRefusal.nothingSelected.message) }
         if viewer != nil { closeViewer() }
         let start = (active.cursorEntry?.isParent == false ? active.cursorEntry?.modified : nil) ?? sources[0].modified ?? .now
-        let draft = DateDraft(modified: FileDates.format(start))
+        let draft = DateDraft(hint: FileDates.format(start))
         pending = PendingOperation(preview: Self.datesPreview(sources, draft, in: active.location), source: active, destination: nil, choice: .replace, dates: draft)
         showPending(scroll: true)
     }
@@ -1175,10 +1176,11 @@ public final class Workspace {
         if job.isPaused {
             jobs.resumeCurrent()
             say("Resumed \(job.title).")
+        } else if !job.canPause {
+            say("\(job.title) can't stop halfway, so it can't be paused. Stop it, or let it finish.")
         } else {
             jobs.pauseCurrent()
-            // It holds at its next safe point, which for a rename or a compress already under way is its end.
-            say("Pausing \(job.title) at its next safe point. Nothing is left half written.")
+            say("Paused \(job.title). Nothing is left half written.")
         }
     }
 
@@ -1502,9 +1504,12 @@ public final class Panel {
         let started = ContinuousClock.now
         loading = Task { [source] in
             let result: Result<Listing, ListingError>
+            var pruned: Duplicates?
             do throws(ListingError) {
                 if let found {
-                    result = .success(await Self.current(found, sort: sort, details: details, duplicates: duplicates))
+                    let current = await Self.current(found, sort: sort, details: details, duplicates: duplicates)
+                    pruned = current.duplicates
+                    result = .success(current.listing)
                 } else {
                     result = .success(try await source.list(url, sort: sort, details: details))
                 }
@@ -1515,19 +1520,22 @@ public final class Panel {
             isLoading = false
             lastLoadDuration = .now - started
             loadedDetails = details
+            if let pruned { tabs[tabIndex].results?.duplicates = pruned }
             apply(result, cursor: cursor, followMissing: followMissing)
         }
     }
 
     /// Results as they are now. A file that has gone drops out, and one that changed shows its new size.
     /// A duplicate left on its own drops out too, as it's no longer a duplicate.
-    private nonisolated static func current(_ found: [FileEntry], sort: FileSort, details: ListingDetails, duplicates: Duplicates?) async -> Listing {
+    private nonisolated static func current(
+        _ found: [FileEntry], sort: FileSort, details: ListingDetails, duplicates: Duplicates?
+    ) async -> (listing: Listing, duplicates: Duplicates?) {
         await Task.detached(priority: .userInitiated) {
             // New URLs, because each one remembers what it was last told about its file.
             let entries = found.compactMap { LocalSource.entry(URL(filePath: $0.url.path), details: details) }
-            guard let duplicates else { return Listing(entries: sort.sorted(entries), freeSpace: nil) }
+            guard let duplicates else { return (Listing(entries: sort.sorted(entries), freeSpace: nil), nil) }
             let kept = duplicates.kept(entries)
-            return Listing(entries: kept.duplicates.sorted(kept.entries, by: sort), freeSpace: nil)
+            return (Listing(entries: kept.duplicates.sorted(kept.entries, by: sort), freeSpace: nil), kept.duplicates)
         }.value
     }
 
@@ -1536,7 +1544,6 @@ public final class Panel {
         case .success(let listing):
             tabs[tabIndex].entries = withKnownSizes(listing.entries)
             tabs[tabIndex].results?.entries = listing.entries
-            if let duplicates = tab.results?.duplicates { tabs[tabIndex].results?.duplicates = duplicates.kept(listing.entries).duplicates }
             tabs[tabIndex].failure = nil
             freeSpace = listing.freeSpace
             if let notice = listing.notice { workspace?.say(notice) }

@@ -48,8 +48,11 @@ import Testing
         let entries = [entry("b.txt", created: 3, mode: 0o644), entry("a.png", created: 1, mode: 0o755), entry("c.md", created: 2, mode: 0o600)]
         #expect(FileSort(key: .created).sorted(entries).map(\.fileName) == ["a.png", "c.md", "b.txt"])
         #expect(FileSort(key: .permissions).sorted(entries).map(\.fileName) == ["c.md", "b.txt", "a.png"])
-        let byKind = FileSort(key: .kind).sorted(entries).map(\.kind)
-        #expect(byKind == byKind.sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+        let byKind = FileSort(key: .kind).sorted(entries)
+        #expect(byKind.map(\.kind) == byKind.map(\.kind).sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+        // The same order as comparing one pair at a time, which previews use.
+        #expect(byKind.map(\.fileName) == entries.sorted(by: FileSort(key: .kind).precedes).map(\.fileName))
+        #expect(FileSort(key: .kind, ascending: false).sorted(entries).map(\.fileName) == byKind.reversed().map(\.fileName))
     }
 }
 
