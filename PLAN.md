@@ -131,6 +131,8 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | Sort by name, extension, size, modified, created, kind, permissions | ⌃⌘1 to ⌃⌘7 |
 | Set Dates: next field, set, cancel | Tab, Return, Esc |
 | Job queue: choose, pause or resume, run first, cancel | ← →, P, F, X |
+| Commands list: run, choose | ⌘⇧L, then 1 to 9 or Return, ← → ↑ ↓ |
+| Browse Together | ⌥⌘B |
 | Undo rename, copy, move or dates | ⌘Z |
 
 ## Structure
@@ -594,50 +596,53 @@ Decided in M12:
 - Jobs pause between blocks of a file, whose bytes so far sit under the hidden temporary name, and between files and items. A rename or a compress can only wait to start, and an extract pauses between archives, because a folder being unpacked is already at its name. So Pause is turned off for a running rename, compress or one-archive extract rather than showing Paused while it carries on. Pause, Resume and the queue list have no keys of their own: they're in the palette, the File menu and the job bar.
 - Rename tokens read every file's tags, not only the rows on screen, because two new names can only be checked against each other once both are known. They're read in batches of 32 in the background, kept for the session, and Rename waits until they're in. `[EXIF]` uses the date taken, or failing that the date digitized, and `[Track]` has two digits. A `/` or `:` in a tag becomes `-`.
 
-### M13: Your own commands, checked copies and paired panels (planned)
+### M13: Your own commands, checked copies and paired panels
 
 Added at the user's request. Three small things that each save a trip to a terminal or a second look: shell lines kept under a name, copies read back before they're trusted, and two panels that walk mirrored trees together.
 
 **User commands**
 
-- [ ] A user command is a name and a shell line. It runs as the command line does: through the login shell, in the active panel's folder, with output in the viewer, and it stops the same way
-- [ ] The line gets the panel's state from the shell itself, with no placeholder syntax of our own: `$FILE` is the cursor's item, `$DIR` the active folder, `$OTHER` the other panel's folder, and `"$@"` the marked files, or the cursor's item when nothing is marked
-- [ ] Those values are passed as environment variables and arguments, never pasted into the line, so a name with spaces, quotes or `;` can't become shell syntax
-- [ ] ⌘⇧L opens the commands list in the status bar, as ⌘D does for bookmarks. 1 to 9 run one straight away, ↑ ↓ and Return choose. Each row shows the line beside its name, so what will run is on screen before the key is pressed
-- [ ] Each command is also in the palette under its name, and in a Commands menu
-- [ ] Added, changed and removed in Settings, and kept in UserDefaults as bookmarks are
-- [ ] Not offered inside an archive, where files have no path a shell can use. In a results tab `$DIR` is the folder the command line already uses there
+- [x] A user command is a name and a shell line. It runs as the command line does: through the login shell, in the active panel's folder, with output in the viewer, and it stops the same way
+- [x] The line gets the panel's state from the shell itself, with no placeholder syntax of our own: `$FILE` is the cursor's item, `$DIR` the active folder, `$OTHER` the other panel's folder, and `"$@"` the marked files, or the cursor's item when nothing is marked
+- [x] Those values are passed as environment variables and arguments, never pasted into the line, so a name with spaces, quotes or `;` can't become shell syntax
+- [x] ⌘⇧L opens the commands list in the status bar, as ⌘D does for bookmarks. 1 to 9 run one straight away, ↑ ↓ and Return choose. Each row shows the line beside its name, so what will run is on screen before the key is pressed
+- [x] Each command is also in the palette under its name, and in a Commands menu
+- [x] Added, changed and removed in Settings, and kept in UserDefaults as bookmarks are
+- [x] Not offered inside an archive, where files have no path a shell can use. In a results tab `$DIR` is the folder the command line already uses there
 
 **Verify copies**
 
-- [ ] A setting, off by default. When on, each copied file is read back and compared with its source byte for byte, with the comparison Compare already uses (`TreeComparer.sameBytes`)
-- [ ] The check comes before anything depends on the copy: before a temp file is renamed over an existing file (rule 1), and before a move deletes its source (rule 2)
-- [ ] A copy that doesn't match is removed, its source is kept, and the item is reported as failed with the rest of the job carrying on. Stopping during a check treats that file as not copied
-- [ ] Skipped when the copy stays on a volume that clones (`volumeSupportsFileCloning`), because a clone shares its source's blocks and there is nothing to compare
-- [ ] Only regular files are read. A link is never followed (rule 4)
-- [ ] Progress names the file being checked, and the job's total counts the bytes twice, so the bar doesn't stall at the end
-- [ ] Sync gets it for free, since it copies through the same engine. Compress and extract don't: an archive has its own checksums
+- [x] A setting, off by default. When on, each copied file is read back and compared with its source byte for byte, with the comparison Compare already uses (`TreeComparer.sameBytes`)
+- [x] The check comes before anything depends on the copy: before a temp file is renamed over an existing file (rule 1), and before a move deletes its source (rule 2)
+- [x] A copy that doesn't match is removed, its source is kept, and the item is reported as failed with the rest of the job carrying on. Stopping during a check treats that file as not copied
+- [x] Skipped when the copy stays on a volume that clones (`volumeSupportsFileCloning`), because a clone shares its source's blocks and there is nothing to compare
+- [x] Only regular files are read. A link is never followed (rule 4)
+- [x] Progress names the file being checked, and the job's total counts the bytes twice, so the bar doesn't stall at the end
+- [x] Sync gets it for free, since it copies through the same engine. Compress and extract don't: an archive has its own checksums
 
 **Browse Together**
 
-- [ ] ⌥⌘B pairs the two panels, as Total Commander's synchronous directory changing does. Opening a folder in the active panel opens the folder of the same name in the other, and going up goes up in both
-- [ ] If the other panel has no folder of that name, it stays where it is, the pairing ends and the status bar says so, so the panels never drift apart unnoticed
-- [ ] Only steps are followed. A jump (Go to, a bookmark, back, forward, or changing tab in either panel) ends the pairing, because the two folders no longer correspond
-- [ ] The other panel's volume decides whether names match, so `Docs` finds `docs` only where case doesn't matter
-- [ ] Works inside archives, which list as folders. Not offered while either panel shows results
-- [ ] One mark in the status bar shows it's on. It isn't kept across a relaunch
+- [x] ⌥⌘B pairs the two panels, as Total Commander's synchronous directory changing does. Opening a folder in the active panel opens the folder of the same name in the other, and going up goes up in both
+- [x] If the other panel has no folder of that name, it stays where it is, the pairing ends and the status bar says so, so the panels never drift apart unnoticed
+- [x] Only steps are followed. A jump (Go to, a bookmark, back, forward, or changing tab in either panel) ends the pairing, because the two folders no longer correspond
+- [x] The other panel's volume decides whether names match, so `Docs` finds `docs` only where case doesn't matter
+- [x] Works inside archives, which list as folders. Not offered while either panel shows results
+- [x] One mark in the status bar shows it's on. It isn't kept across a relaunch
 
 **Tests:** real files throughout: a user command receiving names with spaces, quotes, `;` and newlines intact, with marks and without; a verified copy and move across two disk images, a copy altered between write and check being removed with its source kept, a clone being skipped, and a stop mid-check; paired panels stepping in and out, a missing folder ending the pairing, a jump ending it, and a case-sensitive image against a case-insensitive one.
 
 **Exit:** a week without opening a terminal for a line that's been typed before, a move to an external drive that is known to have arrived whole, and two mirrored trees compared folder by folder without navigating twice.
 
-**Proposed keys:** ⌘⇧L for the commands list and ⌥⌘B for Browse Together. Both are free today.
+**Status:** code complete, with 634 tests passing. The prototype has the commands bar with sample commands, their palette entries, and Browse Together with its mark in the status bar; its light and dark switch moved to ⌃⌘L to free ⌘⇧L. Nothing in M13 has been tried in the running app: the commands bar's keys, the Commands menu, adding and editing commands in Settings, a verified copy and move to a real external drive with the job bar's "Checking" name, and Browse Together through real mirrored trees all need a hand check, as does VoiceOver on the commands bar and the Together mark. The prototype has no Settings screen, so Verify Copies isn't drawn there.
 
-To settle before building:
+Decided in M13:
 
-- A user command sits outside the data safety rules. It's the user's own shell line, Commander can't preview it, and nothing it does can be undone with ⌘Z. Showing the line before it runs is the only guard.
-- The read-back may be served from the system's cache rather than the disk, so Verify catches a bad transfer, not a failing drive. A spike decides whether reading with `F_NOCACHE` is worth its cost.
-- `$FILE`, `$DIR` and `$OTHER` are short but could shadow a variable a script already uses. A `COMMANDER_` prefix is the safer, longer choice.
+- A user command sits outside the data safety rules. It's the user's own shell line, Commander can't preview it, and nothing it does can be undone with ⌘Z. Showing the line on its chip, and in its tooltip, before it runs is the only guard.
+- The variables are `$FILE`, `$DIR` and `$OTHER`, as planned, without a prefix. They're set only for the command's own shell, so the risk is a script reading one it never set, which is rare, and short names are what make a line quick to type. `$0` is the command's name. On the `..` row `$FILE` is empty and nothing is selected. `$OTHER` is empty while the other panel is inside an archive, since the folder holding the archive would send a write somewhere unseen.
+- Commands are kept as typed, since Settings saves on each keystroke, and trimmed only when run. The commands bar and the bookmarks bar are one status-bar list with their own chips and keys. One with an empty line says so rather than running. The palette and Commands menu list them by name, or by line where there's no name.
+- The spike found `F_NOCACHE` alone still reads a fresh copy from memory, since its pages are already cached. Writing the copy's pages out and dropping them with `msync(MS_SYNC | MS_INVALIDATE)` first, then reading with `F_NOCACHE`, made a 1 GB read-back take ten times as long, which is the disk. So Verify does that, and catches a failing drive as well as a bad transfer, at the cost of reading each byte from the disk once. A volume that can't map files is still read back, if only from the cache, rather than every copy to it failing.
+- The setting is read as each job is queued, so changing it can't alter a job halfway. A move within one volume is a rename and has nothing to check. A file whose check fails is named in the job's report with the reason, like any other failure.
+- Browse Together follows a step only once the other panel has listed its folder, so quick steps in a row are followed in order. If that listing takes more than three seconds, as a sleeping network drive's can, the pairing ends and says so rather than leaving the panels apart under the mark. A folder that vanishes and sends a panel up counts as a jump. The other panel follows into an archive of the same name too, since archives list as folders, but not into an archive inside an archive, which doesn't open.
 
 ## Open questions
 

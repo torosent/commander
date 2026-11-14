@@ -18,17 +18,20 @@ public final class Job: Identifiable {
     fileprivate let control = JobControl()
     fileprivate let preview: OperationPreview
     fileprivate let choice: ConflictChoice
+    /// Taken from the setting when the job is queued, so changing it can't alter a job halfway.
+    fileprivate let verifies: Bool
 
     /// False for a job that only has a safe point before it starts: a rename, whose files would wait under
     /// temporary names, a compress, and an extract from one archive, which pauses only between archives.
     /// Worked out once, since every redraw of the job bar asks.
     public let canPause: Bool
 
-    init(preview: OperationPreview, choice: ConflictChoice) {
+    init(preview: OperationPreview, choice: ConflictChoice, verifies: Bool) {
         kind = preview.kind
         itemCount = preview.runCount(choice)
         self.preview = preview
         self.choice = choice
+        self.verifies = verifies
         canPause = switch preview.kind {
         case .rename, .compress: false
         case .extract: Set(preview.items.compactMap { ArchivePath.split($0.source.url)?.archive }).count > 1
@@ -121,11 +124,13 @@ public final class JobQueue {
     public private(set) var waiting: [Job] = []
 
     @ObservationIgnored public var onFinish: (JobReport) -> Void = { _ in }
+    /// The Verify Copies setting, read as each job is queued.
+    @ObservationIgnored public var verifiesCopies: () -> Bool = { false }
 
     public init() {}
 
     public func add(_ preview: OperationPreview, choice: ConflictChoice) {
-        waiting.append(Job(preview: preview, choice: choice))
+        waiting.append(Job(preview: preview, choice: choice, verifies: verifiesCopies()))
         startNext()
     }
 
@@ -173,7 +178,7 @@ public final class JobQueue {
         guard current == nil, !waiting.isEmpty else { return }
         let job = waiting.removeFirst()
         current = job
-        let (preview, choice, control) = (job.preview, job.choice, job.control)
+        let (preview, choice, control, verifies) = (job.preview, job.choice, job.control, job.verifies)
         Task {
             let polling = Task {
                 while !Task.isCancelled {
@@ -182,7 +187,7 @@ public final class JobQueue {
                 }
             }
             let report = await Task.detached(priority: .userInitiated) {
-                Self.perform(preview, choice, control)
+                Self.perform(preview, choice, control, verifies: verifies)
             }.value
             polling.cancel()
             update(job, control.snapshot)
@@ -199,7 +204,7 @@ public final class JobQueue {
         job.currentName = snapshot.name
     }
 
-    nonisolated static func perform(_ preview: OperationPreview, _ choice: ConflictChoice, _ control: JobControl) -> JobReport {
+    nonisolated static func perform(_ preview: OperationPreview, _ choice: ConflictChoice, _ control: JobControl, verifies: Bool = false) -> JobReport {
         // A rename can't pause halfway, since its files would wait under temporary names. It can wait to start.
         control.waitWhilePaused()
         if preview.kind == .rename {
@@ -213,8 +218,10 @@ public final class JobQueue {
         var report = JobReport(kind: preview.kind)
         report.isUndo = preview.isUndo
         var isUndoable = preview.kind == .copy || preview.kind == .move
-        let engine = CopyEngine(control: control)
-        let sizes = measure(preview, choice, control)
+        let engine = CopyEngine(control: control, verifies: verifies)
+        // Each byte is written once and read back once, so the bar doesn't stall while the copies are checked.
+        let passes: Int64 = verifies ? 2 : 1
+        let sizes = measure(preview, choice, control).mapValues { $0 * passes }
         control.expect(bytes: sizes.values.reduce(0, +))
         var settled: Int64 = 0
         var moved = CopyEngine.Moves()

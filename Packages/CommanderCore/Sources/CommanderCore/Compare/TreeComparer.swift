@@ -237,13 +237,17 @@ public struct TreeComparer: Sendable {
     }
 
     /// Compares a block at a time, and stops at the first block that differs. Nil if reading fails.
-    static func sameBytes(_ left: URL, _ right: URL, control: JobControl) throws(OperationError) -> Bool? {
+    /// With `checkingCopy`, `right` is a copy just written: it's read from the disk rather than the cache,
+    /// and its bytes count as the job's progress.
+    static func sameBytes(_ left: URL, _ right: URL, control: JobControl, checkingCopy: Bool = false) throws(OperationError) -> Bool? {
         let first = open(left.path, O_RDONLY | O_NOFOLLOW)
         guard first >= 0 else { return nil }
         defer { close(first) }
         let second = open(right.path, O_RDONLY | O_NOFOLLOW)
         guard second >= 0 else { return nil }
         defer { close(second) }
+        // Best effort: a volume that can't map files is still checked, if only against what the cache holds.
+        if checkingCopy { evictFromCache(second) }
         let size = 256 * 1024
         var one = [UInt8](repeating: 0, count: size)
         var two = [UInt8](repeating: 0, count: size)
@@ -261,6 +265,22 @@ public struct TreeComparer: Sendable {
             }
             if count == 0 { return read(second, &two, 1) == 0 }
             guard memcmp(one, two, count) == 0 else { return false }
+            if checkingCopy {
+                control.add(bytes: Int64(count))
+                control.waitWhilePaused()
+            }
         }
+    }
+
+    /// F_NOCACHE alone still serves pages already in memory, which a fresh copy's are. Writing them out and
+    /// dropping them first makes the next read come from the disk, so a bad drive is caught as well as a bad transfer.
+    private static func evictFromCache(_ descriptor: Int32) {
+        var info = stat()
+        if fstat(descriptor, &info) == 0, info.st_size > 0,
+           let map = mmap(nil, Int(info.st_size), PROT_READ, MAP_SHARED, descriptor, 0), map != MAP_FAILED {
+            msync(map, Int(info.st_size), MS_SYNC | MS_INVALIDATE)
+            munmap(map, Int(info.st_size))
+        }
+        _ = fcntl(descriptor, F_NOCACHE, 1)
     }
 }

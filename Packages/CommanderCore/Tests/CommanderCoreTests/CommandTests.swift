@@ -45,6 +45,7 @@ import Testing
             "View Beside", "Edit", "Copy to Other Panel", "Move to Other Panel", "New Folder", "Move to Trash",
             "Rename", "Undo", "Show Actions", "Go to Path", "Open Terminal Here", "Copy Path",
             "Go to Command Line", "Show Hidden Files", "Mark All", "Next Tab", "Sort by Modified",
+            "Commands", "Browse Together",
         ] {
             #expect(titles.contains(title), "\(title)")
         }

@@ -103,11 +103,16 @@ public struct EngineReport: Sendable {
 /// walking a folder, or removes a source before its copy is safely in place.
 public struct CopyEngine: Sendable {
     public let control: JobControl
+    /// Reads each copied file back and compares it with its source before anything depends on it.
+    public let verifies: Bool
     /// Called after each progress update. Tests use it to look at the disk mid-copy.
     var onProgress: (@Sendable () -> Void)?
+    /// Called once a file is written and before it's checked. Tests use it to spoil a copy.
+    var beforeCheck: (@Sendable (URL) -> Void)?
 
-    public init(control: JobControl = JobControl()) {
+    public init(control: JobControl = JobControl(), verifies: Bool = false) {
         self.control = control
+        self.verifies = verifies
     }
 
     // MARK: Copy
@@ -239,6 +244,10 @@ public struct CopyEngine: Sendable {
         let temporary = temporaryName(beside: target)
         do {
             try cloneOrCopy(source, to: temporary, size: Int64(info.st_size))
+            // Before the rename over an existing file and before a move removes its source, since both trust the copy.
+            if verifies, info.st_mode & S_IFMT == S_IFREG, !Self.clones(source, into: target) {
+                try check(temporary, against: source)
+            }
             let locks = unlock(temporary)
             if replacing {
                 try flush(temporary)
@@ -299,6 +308,27 @@ public struct CopyEngine: Sendable {
         }
         // A clone reports no progress, so whatever's left is added at once.
         control.add(bytes: size - progress.reported)
+    }
+
+    private func check(_ copy: URL, against source: URL) throws(OperationError) {
+        beforeCheck?(copy)
+        let shown = control.snapshot.name
+        control.begin("Checking \(source.lastPathComponent)")
+        defer { control.begin(shown) }
+        switch try TreeComparer.sameBytes(source, copy, control: control, checkingCopy: true) {
+        case true?: return
+        case false?: throw .unsupported("The copy didn't match when read back, so it was removed and the original kept.")
+        case nil: throw .unsupported("The copy couldn't be read back, so it was removed and the original kept.")
+        }
+    }
+
+    /// A clone shares its source's blocks, so reading it back would compare the file with itself.
+    static func clones(_ source: URL, into target: URL) -> Bool {
+        let folder = target.deletingLastPathComponent()
+        var from = stat()
+        var into = stat()
+        guard lstat(source.path, &from) == 0, stat(folder.path, &into) == 0, from.st_dev == into.st_dev else { return false }
+        return (try? folder.resourceValues(forKeys: [.volumeSupportsFileCloningKey]))?.volumeSupportsFileCloning == true
     }
 
     /// Reaches the disk before the rename, so a power cut can't leave an empty file where a good one was.

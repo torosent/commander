@@ -47,6 +47,9 @@ struct CommanderApp: App {
         workspace.saveBookmarks = Preferences.save(bookmarks:)
         workspace.loadColumns(Preferences.columns)
         workspace.saveColumns = Preferences.save(columns:)
+        workspace.loadUserCommands(Preferences.userCommands)
+        workspace.saveUserCommands = Preferences.save(userCommands:)
+        workspace.jobs.verifiesCopies = { UserDefaults.standard.bool(forKey: Preferences.verifyCopiesKey) }
         workspace.start()
         return workspace
     }()
@@ -61,7 +64,7 @@ struct CommanderApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands { BrowseCommands(workspace: workspace) }
 
-        Settings { SettingsView() }
+        Settings { SettingsView(workspace: workspace) }
     }
 }
 
@@ -222,6 +225,20 @@ private struct BrowseCommands: Commands {
             Button("Mark by Pattern…") { workspace.beginPattern(marks: true) }
             Button("Unmark by Pattern…") { workspace.beginPattern(marks: false) }
         }
+        CommandMenu("Commands") {
+            Button("Commands…", action: workspace.beginUserCommands)
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(workspace.isTyping)
+            if !workspace.userCommands.isEmpty {
+                Divider()
+                ForEach(Array(workspace.userCommands.enumerated()), id: \.element.id) { index, command in
+                    Button(command.title) { workspace.runUserCommand(index) }
+                        .disabled(workspace.isTyping || workspace.runningCommand != nil)
+                }
+            }
+            Divider()
+            SettingsLink { Text("Edit Commands…") }
+        }
         CommandMenu("Go") {
             Button("Back") { panel.goBack() }.keyboardShortcut("[").disabled(!panel.canGoBack)
             Button("Forward") { panel.goForward() }.keyboardShortcut("]").disabled(!panel.canGoForward)
@@ -238,6 +255,10 @@ private struct BrowseCommands: Commands {
                     Button(workspace.bookmarkTitle(index)) { workspace.goToBookmark(index) }
                 }
             }
+            Divider()
+            Toggle("Browse Together", isOn: Binding(get: { workspace.isBrowsingTogether }, set: { _ in workspace.toggleBrowseTogether() }))
+                .keyboardShortcut("b", modifiers: [.command, .option])
+                .disabled(workspace.isTyping)
             Divider()
             Button("Connect to Server…") { workspace.beginConnect() }.keyboardShortcut("k", modifiers: [.command, .option])
             Button("Eject") { workspace.eject() }

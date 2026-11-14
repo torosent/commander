@@ -114,6 +114,10 @@ extension Workspace {
             AppCommand("Remove Download", "", "icloud.slash", enabled: chosen) { [self] in download(evict: true) },
             AppCommand("Open Terminal Here", "⌘⇧T", "terminal") { [self] in openTerminal() },
             AppCommand("Go to Command Line", "⌘L", "chevron.right") { [self] in focusCommandLine() },
+            AppCommand("Commands", "⌘⇧L", "apple.terminal", enabled: idle) { [self] in beginUserCommands() },
+            AppCommand(isBrowsingTogether ? "Stop Browsing Together" : "Browse Together", "⌥⌘B", "link", enabled: idle, id: "browse together") { [self] in
+                toggleBrowseTogether()
+            },
             AppCommand("Stop Job", "", "stop", enabled: jobs.current != nil) { [self] in jobs.stopCurrent() },
             AppCommand(jobs.current?.isPaused == true ? "Resume Job" : "Pause Job", "", jobs.current?.isPaused == true ? "play" : "pause",
                        enabled: jobs.current?.isPaused == true || jobs.current?.canPause == true, id: "pause job") { [self] in togglePause() },
@@ -164,6 +168,11 @@ extension Workspace {
         }
         for (index, url) in bookmarks.enumerated() {
             list.append(AppCommand("Go to \(bookmarkTitle(index))", "", "bookmark", id: "bookmark " + url.path) { [self] in goToBookmark(index) })
+        }
+        for (index, command) in userCommands.enumerated() {
+            list.append(AppCommand(command.title, "", "apple.terminal", enabled: idle && runningCommand == nil, id: "user command \(index)") { [self] in
+                runUserCommand(index)
+            })
         }
         for place in volumes where place.url.path != "/" {
             list.append(AppCommand("Eject \(place.title)", "", "eject", id: "eject " + place.url.path) { [self] in eject(place.url) })
