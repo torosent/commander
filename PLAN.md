@@ -578,6 +578,51 @@ Decided in M11:
 
 **Proposed keys:** ⌥⌘D find duplicates and ⌃⌘5 to ⌃⌘7 for the new columns' sorts. Both are free today.
 
+### M13: Your own commands, checked copies and paired panels (planned)
+
+Added at the user's request. Three small things that each save a trip to a terminal or a second look: shell lines kept under a name, copies read back before they're trusted, and two panels that walk mirrored trees together.
+
+**User commands**
+
+- [ ] A user command is a name and a shell line. It runs as the command line does: through the login shell, in the active panel's folder, with output in the viewer, and it stops the same way
+- [ ] The line gets the panel's state from the shell itself, with no placeholder syntax of our own: `$FILE` is the cursor's item, `$DIR` the active folder, `$OTHER` the other panel's folder, and `"$@"` the marked files, or the cursor's item when nothing is marked
+- [ ] Those values are passed as environment variables and arguments, never pasted into the line, so a name with spaces, quotes or `;` can't become shell syntax
+- [ ] ⌘⇧L opens the commands list in the status bar, as ⌘D does for bookmarks. 1 to 9 run one straight away, ↑ ↓ and Return choose. Each row shows the line beside its name, so what will run is on screen before the key is pressed
+- [ ] Each command is also in the palette under its name, and in a Commands menu
+- [ ] Added, changed and removed in Settings, and kept in UserDefaults as bookmarks are
+- [ ] Not offered inside an archive, where files have no path a shell can use. In a results tab `$DIR` is the folder the command line already uses there
+
+**Verify copies**
+
+- [ ] A setting, off by default. When on, each copied file is read back and compared with its source byte for byte, with the comparison Compare already uses (`TreeComparer.sameBytes`)
+- [ ] The check comes before anything depends on the copy: before a temp file is renamed over an existing file (rule 1), and before a move deletes its source (rule 2)
+- [ ] A copy that doesn't match is removed, its source is kept, and the item is reported as failed with the rest of the job carrying on. Stopping during a check treats that file as not copied
+- [ ] Skipped when the copy stays on a volume that clones (`volumeSupportsFileCloning`), because a clone shares its source's blocks and there is nothing to compare
+- [ ] Only regular files are read. A link is never followed (rule 4)
+- [ ] Progress names the file being checked, and the job's total counts the bytes twice, so the bar doesn't stall at the end
+- [ ] Sync gets it for free, since it copies through the same engine. Compress and extract don't: an archive has its own checksums
+
+**Browse Together**
+
+- [ ] ⌥⌘B pairs the two panels, as Total Commander's synchronous directory changing does. Opening a folder in the active panel opens the folder of the same name in the other, and going up goes up in both
+- [ ] If the other panel has no folder of that name, it stays where it is, the pairing ends and the status bar says so, so the panels never drift apart unnoticed
+- [ ] Only steps are followed. A jump (Go to, a bookmark, back, forward, or changing tab in either panel) ends the pairing, because the two folders no longer correspond
+- [ ] The other panel's volume decides whether names match, so `Docs` finds `docs` only where case doesn't matter
+- [ ] Works inside archives, which list as folders. Not offered while either panel shows results
+- [ ] One mark in the status bar shows it's on. It isn't kept across a relaunch
+
+**Tests:** real files throughout: a user command receiving names with spaces, quotes, `;` and newlines intact, with marks and without; a verified copy and move across two disk images, a copy altered between write and check being removed with its source kept, a clone being skipped, and a stop mid-check; paired panels stepping in and out, a missing folder ending the pairing, a jump ending it, and a case-sensitive image against a case-insensitive one.
+
+**Exit:** a week without opening a terminal for a line that's been typed before, a move to an external drive that is known to have arrived whole, and two mirrored trees compared folder by folder without navigating twice.
+
+**Proposed keys:** ⌘⇧L for the commands list and ⌥⌘B for Browse Together. Both are free today.
+
+To settle before building:
+
+- A user command sits outside the data safety rules. It's the user's own shell line, Commander can't preview it, and nothing it does can be undone with ⌘Z. Showing the line before it runs is the only guard.
+- The read-back may be served from the system's cache rather than the disk, so Verify catches a bad transfer, not a failing drive. A spike decides whether reading with `F_NOCACHE` is worth its cost.
+- `$FILE`, `$DIR` and `$OTHER` are short but could shadow a variable a script already uses. A `COMMANDER_` prefix is the safer, longer choice.
+
 ## Open questions
 
 None. Decided along the way: the domed keys are a SwiftUI `ButtonStyle`, macOS 26 is the minimum, ⌘↓ opens a package as a folder, New, Compress and Extract stay neutral, and run buttons repeat the count.
