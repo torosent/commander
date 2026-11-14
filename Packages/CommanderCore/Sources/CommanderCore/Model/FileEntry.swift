@@ -7,6 +7,10 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
     public var ext: String
     public var size: Int64?
     public var modified: Date?
+    /// Read only while the Created column is shown or sorted by.
+    public var created: Date?
+    /// The permission bits. Read only while the Permissions column is shown or sorted by.
+    public var permissions: UInt16?
     public var isDirectory: Bool
     public var isPackage: Bool
     public var isSymlink: Bool
@@ -44,6 +48,9 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
     public var opensAsFolder: Bool { isDirectory && !isPackage }
 
     public var fileName: String { ext.isEmpty ? name : "\(name).\(ext)" }
+
+    /// What sort of file it is, as Finder's Kind column says.
+    public var kind: String { FileKinds.kind(of: self) }
 
     /// A file that opens like a folder. Going by the name means a listing needs no extra reads.
     public var isArchive: Bool { !isDirectory && ArchivePath.isArchiveName(fileName) }

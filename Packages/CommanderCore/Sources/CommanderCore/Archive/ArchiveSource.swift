@@ -106,8 +106,8 @@ public struct RoutedSource: FileSource {
 
     public init() {}
 
-    public func list(_ url: URL, sort: FileSort) async throws(ListingError) -> Listing {
-        guard let (archive, inner) = ArchivePath.split(url) else { return try await local.list(url, sort: sort) }
+    public func list(_ url: URL, sort: FileSort, details: ListingDetails) async throws(ListingError) -> Listing {
+        guard let (archive, inner) = ArchivePath.split(url) else { return try await local.list(url, sort: sort, details: details) }
         let index: ArchiveIndex
         do throws(ArchiveError) {
             index = try await ArchiveCache.shared.index(of: archive)

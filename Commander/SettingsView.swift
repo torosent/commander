@@ -27,6 +27,15 @@ enum Preferences {
     static let terminalKey = "terminalApp"
     private static let sessionKey = "session"
     private static let bookmarksKey = "bookmarks"
+    private static let columnsKey = "columns"
+
+    static var columns: [ExtraColumn] {
+        (UserDefaults.standard.stringArray(forKey: columnsKey) ?? []).compactMap(ExtraColumn.init(rawValue:))
+    }
+
+    static func save(columns: [ExtraColumn]) {
+        UserDefaults.standard.set(columns.map(\.rawValue), forKey: columnsKey)
+    }
 
     /// Paths rather than URLs, so the list reads back the same whatever the folders hold now.
     static var bookmarks: [URL] {

@@ -97,7 +97,7 @@ public struct FileFinder: Sendable {
     public let control: JobControl
     let hits = SpotlightHits()
 
-    private static let keys: Set<URLResourceKey> = [.isHiddenKey, .isPackageKey, .isVolumeKey, .isRegularFileKey, .isDirectoryKey]
+    static let keys: Set<URLResourceKey> = [.isHiddenKey, .isPackageKey, .isVolumeKey, .isRegularFileKey, .isDirectoryKey]
 
     public init(query: FindQuery, roots: [URL], showHidden: Bool, control: JobControl = JobControl()) {
         self.query = query
@@ -135,7 +135,7 @@ public struct FileFinder: Sendable {
                 guard let values = try? url.resourceValues(forKeys: Self.keys) else { return true }
                 // Only ever for a folder: after a file, the enumerator skips the next folder's contents instead.
                 let isFolder = values.isDirectory == true
-                if isSkipped(url, values) {
+                if Self.isSkipped(url, values, showHidden: showHidden) {
                     if isFolder { walker.skipDescendants() }
                 } else {
                     if values.isPackage == true, isFolder { walker.skipDescendants() }
@@ -147,7 +147,7 @@ public struct FileFinder: Sendable {
     }
 
     /// A folder is left out with everything in it, the way a panel with hidden files off would.
-    private func isSkipped(_ url: URL, _ values: URLResourceValues) -> Bool {
+    static func isSkipped(_ url: URL, _ values: URLResourceValues, showHidden: Bool) -> Bool {
         // The sealed system, which nobody manages by hand and which would drown every search.
         values.isVolume == true || url.path == "/System" || (!showHidden && values.isHidden == true)
     }
@@ -155,11 +155,11 @@ public struct FileFinder: Sendable {
     /// Whether the walk would get to this hit. Spotlight knows nothing of what the walk skips.
     private func reachable(_ url: URL, _ pass: Pass) -> Bool {
         guard let root = Self.root(of: url, in: roots) else { return false }
-        guard let values = try? url.resourceValues(forKeys: Self.keys), !isSkipped(url, values) else { return false }
+        guard let values = try? url.resourceValues(forKeys: Self.keys), !Self.isSkipped(url, values, showHidden: showHidden) else { return false }
         var folder = url.deletingLastPathComponent()
         var passed: [String] = []
         while folder.path != root.path, !pass.openFolders.contains(folder.path) {
-            guard let values = try? folder.resourceValues(forKeys: Self.keys), !isSkipped(folder, values), values.isPackage != true else { return false }
+            guard let values = try? folder.resourceValues(forKeys: Self.keys), !Self.isSkipped(folder, values, showHidden: showHidden), values.isPackage != true else { return false }
             passed.append(folder.path)
             folder.deleteLastPathComponent()
         }

@@ -35,10 +35,14 @@ public final class Workspace {
     public private(set) var isPaletteOpen = false
     /// The panel whose filter is being typed in the status bar.
     public private(set) var filterPanel: Panel?
+    /// Columns shown besides the usual four, in one order. Kept by the app between launches.
+    public private(set) var columns: [ExtraColumn] = []
     /// Folders to jump to, in the order added. Kept by the app between launches.
     public private(set) var bookmarks: [URL] = []
     /// The bookmarks list while it's open in the status bar.
     public private(set) var bookmarkBar: BookmarkBar?
+    /// The job queue's list while it's open in the status bar: which waiting job is chosen.
+    public private(set) var queueChosen: Int?
     /// The archive whose password is being typed in the status bar.
     public private(set) var passwordArchive: URL?
     /// The Get Info card, over the panels.
@@ -55,6 +59,7 @@ public final class Workspace {
     @ObservationIgnored public var openFile: @MainActor (URL) -> Void = { _ in }
     @ObservationIgnored public var desktop = Desktop()
     @ObservationIgnored public var saveBookmarks: ([URL]) -> Void = { _ in }
+    @ObservationIgnored public var saveColumns: ([ExtraColumn]) -> Void = { _ in }
     @ObservationIgnored private var bookmarkCheck: Task<Void, Never>?
     /// The window's, handed over by the table.
     @ObservationIgnored public weak var undoManager: UndoManager?
@@ -96,7 +101,8 @@ public final class Workspace {
         for panel in panels { panel.refresh(following: report.renames) }
         if report.kind == .sync { compareSession?.reload(keepingSkips: true) }
         if report.kind == .trash || report.kind == .delete { cleanupSession?.reload() }
-        let isUndoable = (!report.renames.isEmpty || !report.transfers.isEmpty) && !report.isUndo
+        let isUndoable = (!report.renames.isEmpty || !report.transfers.isEmpty || !report.redates.isEmpty) && !report.isUndo
+        if isUndoable, !report.redates.isEmpty { registerUndo(ofDates: report.redates, undoing: true) }
         if isUndoable, !report.renames.isEmpty { registerUndo(of: report.renames) }
         if isUndoable, !report.transfers.isEmpty { registerUndo(of: report.kind, report.transfers, undoing: true) }
         if report.needsAttention {
@@ -109,7 +115,7 @@ public final class Workspace {
     /// True while a bar or an inline edit is open, which another bar shouldn't open on top of.
     /// The keys reach these even when `isTyping` holds the menus back.
     private var hasOpenField: Bool {
-        patternBar != nil || isGoingToPath || isFindBarOpen || compareChoice != nil || passwordArchive != nil || filterPanel != nil || bookmarkBar != nil || panels.contains { $0.edit != nil }
+        patternBar != nil || isGoingToPath || isFindBarOpen || compareChoice != nil || passwordArchive != nil || filterPanel != nil || bookmarkBar != nil || queueChosen != nil || panels.contains { $0.edit != nil }
     }
 
     public var isFindBarOpen: Bool { find?.isBarOpen == true }
@@ -154,6 +160,32 @@ public final class Workspace {
     public func toggleHidden() {
         showHidden.toggle()
         for panel in panels { panel.rebuildRows() }
+    }
+
+    // MARK: Columns
+
+    /// Restores the saved choice. Panels list again later, at `start`, with whatever these need.
+    public func loadColumns(_ saved: [ExtraColumn]) {
+        columns = ExtraColumn.allCases.filter(saved.contains)
+    }
+
+    /// Shows a column in both panels, or hides it. A tab sorted by a column that goes is sorted by name instead,
+    /// so an order is never set by something that isn't on screen.
+    public func toggleColumn(_ column: ExtraColumn) {
+        let showing = !columns.contains(column)
+        columns = ExtraColumn.allCases.filter { $0 == column ? showing : columns.contains($0) }
+        saveColumns(columns)
+        for panel in panels {
+            if !showing { panel.forgetSort(column.sortKey) }
+            // Its values weren't read for the listing on show.
+            // The table reloads by itself when its columns change, so nothing else needs rebuilding.
+            if showing, !column.details.isEmpty { panel.refresh() }
+        }
+    }
+
+    /// What listings read besides the basics.
+    var listingDetails: ListingDetails {
+        columns.reduce(into: []) { $0.formUnion($1.details) }
     }
 
     // MARK: Pattern marking
@@ -222,12 +254,15 @@ public final class Workspace {
         guard pending == nil, planning == nil, !hasOpenField else { return }
         let other = panels[1 - activeIndex]
         // Bulk changes to files from all over are too easy to get wrong without seeing their folders.
-        if active.isResults, [.move, .trash, .delete].contains(kind) {
+        // Duplicates are listed to be trashed, and their folders are on show in the Folder column.
+        let isDuplicates = active.tab.results?.duplicates != nil
+        if active.isResults, [.move, .trash, .delete].contains(kind), !(kind == .trash && isDuplicates) {
             return say("Press Return to open the folder first, then move or trash from there.")
         }
         if folder == nil, other.isResults, [.copy, .move, .extract].contains(kind) { return say(Self.resultsInTheWay) }
         let home = entries?.first.flatMap { FileNames.realPath($0.url.deletingLastPathComponent()) }
-        let source = entries == nil ? active : [active, other].first { FileNames.realPath($0.location) == home }
+        // Rows handed over from a results tab are its own, though they live in many folders.
+        let source = entries == nil || active.isResults ? active : [active, other].first { FileNames.realPath($0.location) == home }
         let isTransfer = kind == .copy || kind == .move || kind == .extract
         let target = isTransfer ? folder ?? other.location : nil
         let destination = isTransfer ? panels.first { $0.location.path == target?.path } : nil
@@ -317,6 +352,43 @@ public final class Workspace {
         return FileNames.exists(folder.appending(path: draft.fileName)) ? "\(draft.fileName) already exists there." : nil
     }
 
+    /// Opens the dates bar for the selection, starting from the cursor's modified date. Nothing changes until it runs.
+    public func beginSetDates() {
+        guard pending == nil, planning == nil, !hasOpenField else { return }
+        guard !active.isInsideArchive else { return say(OperationRefusal.readOnlyArchive.message) }
+        guard !active.isResults else { return say("Press Return to open the folder first, then set dates from there.") }
+        let sources = active.selectionEntries
+        guard !sources.isEmpty else { return say(OperationRefusal.nothingSelected.message) }
+        if viewer != nil { closeViewer() }
+        let start = (active.cursorEntry?.isParent == false ? active.cursorEntry?.modified : nil) ?? sources[0].modified ?? .now
+        let draft = DateDraft(modified: FileDates.format(start))
+        pending = PendingOperation(preview: Self.datesPreview(sources, draft, in: active.location), source: active, destination: nil, choice: .replace, dates: draft)
+        showPending(scroll: true)
+    }
+
+    public func updateDates(_ draft: DateDraft) {
+        guard let current = pending, current.dates != nil else { return }
+        let sources = current.preview.items.map(\.source)
+        pending = PendingOperation(
+            preview: Self.datesPreview(sources, draft, in: current.preview.folder), source: current.source, destination: nil, choice: .replace, dates: draft
+        )
+        showPending(scroll: false)
+    }
+
+    private static func datesPreview(_ sources: [FileEntry], _ draft: DateDraft, in folder: URL?) -> OperationPreview {
+        let dates = NewDates(created: FileDates.parse(draft.created), modified: FileDates.parse(draft.modified))
+        return OperationPreview.setDates(sources.map { ($0, dates) }, in: folder)
+    }
+
+    /// What's stopping Set Dates, if anything.
+    public var datesProblem: String? {
+        guard let draft = pending?.dates else { return nil }
+        let fields = [draft.created, draft.modified].map { $0.trimmingCharacters(in: .whitespaces) }
+        if fields.allSatisfy(\.isEmpty) { return "Enter a date to set." }
+        if fields.contains(where: { !$0.isEmpty && FileDates.parse($0) == nil }) { return "Type dates like 2024-03-12 14:30." }
+        return nil
+    }
+
     /// Unpacks the selected archives into the other panel. Inside an archive, it takes out the selection.
     public func beginExtract() {
         if active.isInsideArchive { return begin(.extract) }
@@ -329,12 +401,12 @@ public final class Workspace {
         pending?.source?.clearPreview()
         pending?.destination?.clearPreview()
         // The name field had focus and is going away, which would leave the keyboard with nothing.
-        if pending?.archive != nil { returnFocus() }
+        if pending?.archive != nil || pending?.dates != nil { returnFocus() }
         pending = nil
     }
 
     public func runOperation() {
-        guard let pending, archiveProblem == nil else { return }
+        guard let pending, archiveProblem == nil, datesProblem == nil else { return }
         cancelOperation()
         guard pending.preview.runCount(pending.choice) > 0 else {
             return say("Nothing to do: every item was skipped.")
@@ -351,8 +423,15 @@ public final class Workspace {
         guard let pending else { return }
         let (preview, choice) = (pending.preview, pending.choice)
         // Only these take the files away. Compress and extract leave the originals where they are.
+        if preview.kind == .setDates {
+            let source = pending.source
+            let states = Dictionary(preview.items.map { (source?.previewKey($0.source.url) ?? FileNames.key($0.source.url), RowPreview.redating($0.dates ?? NewDates())) }) { first, _ in first }
+            source?.showPreview(states: states, ghosts: [], kind: .setDates, scroll: scroll)
+            return
+        }
         if [.move, .trash, .delete].contains(preview.kind) {
-            let leaving = Dictionary(preview.items.map { (FileNames.key($0.source.url), RowPreview.leaving) }) { first, _ in first }
+            let source = pending.source
+            let leaving = Dictionary(preview.items.map { (source?.previewKey($0.source.url) ?? FileNames.key($0.source.url), RowPreview.leaving) }) { first, _ in first }
             pending.source?.showPreview(states: leaving, ghosts: [], kind: preview.kind, scroll: false)
         }
         guard let destination = pending.destination else { return }
@@ -586,6 +665,31 @@ public final class Workspace {
         session.closeBar()
     }
 
+    /// Files with the same contents in the active folder, or on its volume, as a results tab in groups.
+    public func findDuplicates(onVolume: Bool = false) {
+        guard pending == nil, planning == nil, renameSession == nil, compareSession == nil, cleanupSession == nil, !hasOpenField else { return }
+        guard !active.isInsideArchive else { return say("Archives can't be searched for duplicates. Extract it first.") }
+        guard !active.isResults else { return say("Open a folder first.") }
+        find?.stop()
+        if viewer != nil { closeViewer() }
+        let panel = active
+        let session = FindSession(panel: panel, folder: panel.location, volumes: volumes.map(\.url), showHidden: showHidden, findsDuplicates: true)
+        let volume = (try? panel.location.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? "this volume"
+        session.title = onVolume ? "Duplicates on \(volume)" : "Duplicates in \(panel.location.lastPathComponent)"
+        panel.openResults(session.id)
+        find = session
+        session.scope = onVolume ? .volume : .folder
+        session.query = FindQuery(name: "*")
+        session.closeBar()
+    }
+
+    /// Free Up Space's way in: copies of one file anywhere in the home folder.
+    public func findDuplicatesInHome() {
+        closeCleanup()
+        active.navigate(to: FileManager.default.homeDirectoryForCurrentUser)
+        findDuplicates()
+    }
+
     /// Leaves the bar and keeps the tab, with the search still running if it hasn't finished.
     public func keepFind() {
         guard let find else { return }
@@ -633,6 +737,7 @@ public final class Workspace {
     }
 
     public func cancelRename() {
+        renameSession?.stop()
         renameSession = nil
         returnFocus()
     }
@@ -669,15 +774,49 @@ public final class Workspace {
 
     /// Registers the step that would reverse the last one: the undo of a copy or move, or its redo.
     fileprivate func registerUndo(of kind: OperationKind, _ transfers: [FileRename], undoing: Bool) {
+        registerStep(kind == .copy ? "Copy" : "Move") { $0.replay(kind, transfers, undoing: undoing) }
+    }
+
+    /// For anything that finishes outside the event that started it, such as a job.
+    private func registerStep(_ name: String, _ step: @escaping @MainActor (Workspace) -> Void) {
         guard let undoManager else { return }
         // A job ends outside any event, and a manager that doesn't group by event would refuse it without a group.
         let needsGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0 && !undoManager.isUndoing && !undoManager.isRedoing
         if needsGroup { undoManager.beginUndoGrouping() }
         undoManager.registerUndo(withTarget: self) { workspace in
-            MainActor.assumeIsolated { workspace.replay(kind, transfers, undoing: undoing) }
+            MainActor.assumeIsolated { step(workspace) }
         }
-        undoManager.setActionName(kind == .copy ? "Copy" : "Move")
+        undoManager.setActionName(name)
         if needsGroup { undoManager.endUndoGrouping() }
+    }
+
+    // MARK: Undoing dates
+
+    fileprivate func registerUndo(ofDates changes: [DateChange], undoing: Bool) {
+        registerStep("Set Dates") { $0.replayDates(changes, undoing: undoing) }
+    }
+
+    /// Puts each item's old dates back, or for a redo, the new ones again.
+    private func replayDates(_ changes: [DateChange], undoing: Bool) {
+        registerUndo(ofDates: changes, undoing: !undoing)
+        let items = changes.compactMap { change in LocalSource.entry(change.url).map { ($0, undoing ? change.old : change.new) } }
+        guard !items.isEmpty else { return say("Nothing to \(undoing ? "undo" : "redo"): those files have gone.") }
+        var preview = OperationPreview.setDates(items, in: items[0].0.url.deletingLastPathComponent())
+        preview.isUndo = true
+        jobs.add(preview, choice: .replace)
+    }
+
+    /// A date typed in Get Info, which changes at once, as permissions do there, and can be undone.
+    public func setInfoDate(_ text: String, isCreated: Bool) {
+        guard let session = infoSession else { return }
+        // The field shows minutes only, so Return on an untouched one would quietly drop the seconds.
+        let current = isCreated ? session.info.created : session.info.modified
+        if let current, FileDates.format(current) == text.trimmingCharacters(in: .whitespaces) { return }
+        guard let date = FileDates.parse(text) else { return session.report("Type the date like 2024-03-12 14:30.") }
+        if let change = session.setDates(isCreated ? NewDates(created: date) : NewDates(modified: date)) {
+            registerUndo(ofDates: [change], undoing: true)
+            for panel in panels { panel.refresh() }
+        }
     }
 
     /// Undoing a copy trashes the copies, and undoing a move moves the files back. Nothing is replaced on
@@ -994,6 +1133,55 @@ public final class Workspace {
         say("Removed the bookmark for \(gone.lastPathComponent).")
     }
 
+    // MARK: Job queue
+
+    /// Lists the waiting jobs in the status bar, where one can go first or be cancelled before it starts.
+    public func beginQueue() {
+        guard !hasOpenField, pending == nil else { return }
+        guard jobs.current != nil || !jobs.waiting.isEmpty else { return say("Nothing is running or waiting.") }
+        queueChosen = 0
+    }
+
+    public func closeQueue() {
+        queueChosen = nil
+        returnFocus()
+    }
+
+    public func stepQueue(by delta: Int) {
+        guard let chosen = queueChosen, !jobs.waiting.isEmpty else { return }
+        queueChosen = (chosen + delta + jobs.waiting.count) % jobs.waiting.count
+    }
+
+    /// The chosen waiting job runs next.
+    public func moveChosenJobToFront() {
+        guard let chosen = queueChosen, jobs.waiting.indices.contains(chosen) else { return }
+        let job = jobs.waiting[chosen]
+        jobs.moveToFront(job.id)
+        queueChosen = 0
+        say("\(job.title) runs next.")
+    }
+
+    public func cancelChosenJob() {
+        guard let chosen = queueChosen, jobs.waiting.indices.contains(chosen) else { return }
+        let job = jobs.waiting[chosen]
+        jobs.cancel(job.id)
+        queueChosen = max(min(chosen, jobs.waiting.count - 1), 0)
+        say("Cancelled \(job.title). Nothing was changed.")
+    }
+
+    /// Pauses the running job at its next safe point, or lets it carry on.
+    public func togglePause() {
+        guard let job = jobs.current else { return }
+        if job.isPaused {
+            jobs.resumeCurrent()
+            say("Resumed \(job.title).")
+        } else {
+            jobs.pauseCurrent()
+            // It holds at its next safe point, which for a rename or a compress already under way is its end.
+            say("Pausing \(job.title) at its next safe point. Nothing is left half written.")
+        }
+    }
+
     // MARK: Links
 
     /// Names a symbolic link in the other panel, pointing at the cursor's item by its full path.
@@ -1211,6 +1399,8 @@ public final class Panel {
     @ObservationIgnored private var watchedURL: URL?
     @ObservationIgnored private var refreshDelay: Task<Void, Never>?
     @ObservationIgnored private var lastLoadDuration = Duration.zero
+    /// What the listing on show read besides the basics, so a sort knows whether it has what it sorts by.
+    @ObservationIgnored private var loadedDetails: ListingDetails = []
     @ObservationIgnored private var measuring: Task<Void, Never>?
     @ObservationIgnored private var measureQueue: [FileEntry] = []
     @ObservationIgnored private var measuringPath: String?
@@ -1295,25 +1485,28 @@ public final class Panel {
         let current = generation
         let url = location
         let sort = tab.sort
+        let details = (workspace?.listingDetails ?? []).union(ExtraColumn(sort.key)?.details ?? [])
         refreshDelay?.cancel()
         refreshDelay = nil
         loading?.cancel()
         if let results = tab.results, workspace?.find?.id == results.id, workspace?.find?.isSearching == true {
             // Still arriving, in the order they were found. The list is sorted once it's whole.
             isLoading = false
+            loadedDetails = []
             tabs[tabIndex].entries = results.entries
             return rebuildRows(cursor: cursor)
         }
         isLoading = true
         let found = tab.results?.entries
+        let duplicates = tab.results?.duplicates
         let started = ContinuousClock.now
         loading = Task { [source] in
             let result: Result<Listing, ListingError>
             do throws(ListingError) {
                 if let found {
-                    result = .success(await Self.current(found, sort: sort))
+                    result = .success(await Self.current(found, sort: sort, details: details, duplicates: duplicates))
                 } else {
-                    result = .success(try await source.list(url, sort: sort))
+                    result = .success(try await source.list(url, sort: sort, details: details))
                 }
             } catch {
                 result = .failure(error)
@@ -1321,15 +1514,20 @@ public final class Panel {
             guard current == generation else { return }
             isLoading = false
             lastLoadDuration = .now - started
+            loadedDetails = details
             apply(result, cursor: cursor, followMissing: followMissing)
         }
     }
 
     /// Results as they are now. A file that has gone drops out, and one that changed shows its new size.
-    private nonisolated static func current(_ found: [FileEntry], sort: FileSort) async -> Listing {
+    /// A duplicate left on its own drops out too, as it's no longer a duplicate.
+    private nonisolated static func current(_ found: [FileEntry], sort: FileSort, details: ListingDetails, duplicates: Duplicates?) async -> Listing {
         await Task.detached(priority: .userInitiated) {
             // New URLs, because each one remembers what it was last told about its file.
-            Listing(entries: sort.sorted(found.compactMap { LocalSource.entry(URL(filePath: $0.url.path)) }), freeSpace: nil)
+            let entries = found.compactMap { LocalSource.entry(URL(filePath: $0.url.path), details: details) }
+            guard let duplicates else { return Listing(entries: sort.sorted(entries), freeSpace: nil) }
+            let kept = duplicates.kept(entries)
+            return Listing(entries: kept.duplicates.sorted(kept.entries, by: sort), freeSpace: nil)
         }.value
     }
 
@@ -1338,6 +1536,7 @@ public final class Panel {
         case .success(let listing):
             tabs[tabIndex].entries = withKnownSizes(listing.entries)
             tabs[tabIndex].results?.entries = listing.entries
+            if let duplicates = tab.results?.duplicates { tabs[tabIndex].results?.duplicates = duplicates.kept(listing.entries).duplicates }
             tabs[tabIndex].failure = nil
             freeSpace = listing.freeSpace
             if let notice = listing.notice { workspace?.say(notice) }
@@ -1423,7 +1622,7 @@ public final class Panel {
         let previous = cursorIndex
         // A preview's consequence shows first, so a row it would replace stays even if the filter would hide it.
         let states = rowStates
-        rows = tab.rows(showHidden: workspace?.showHidden ?? false, keeping: states.isEmpty ? nil : { states[FileNames.key($0.url)] != nil })
+        rows = tab.rows(showHidden: workspace?.showHidden ?? false, keeping: states.isEmpty ? nil : { states[self.previewKey($0.url)] != nil })
         mergePreviewRows()
         cursorIndex = keep.flatMap(row(for:)) ?? min(previous, max(rows.count - 1, 0))
         rowsVersion += 1
@@ -1476,7 +1675,12 @@ public final class Panel {
     // MARK: Operation previews
 
     public func previewState(of entry: FileEntry) -> RowPreview? {
-        rowStates.isEmpty || entry.isParent ? nil : rowStates[FileNames.key(entry.url)]
+        rowStates.isEmpty || entry.isParent ? nil : rowStates[previewKey(entry.url)]
+    }
+
+    /// What preview rows are matched by. Results come from many folders, where names repeat.
+    func previewKey(_ url: URL) -> String {
+        isResults ? url.path : FileNames.key(url)
     }
 
     func showPreview(states: [String: RowPreview], ghosts: [FileEntry], kind: OperationKind, scroll: Bool) {
@@ -1809,6 +2013,13 @@ public final class Panel {
         return true
     }
 
+    func fillDuplicates(_ id: UUID, _ entries: [FileEntry], _ duplicates: Duplicates, _ outcome: FindOutcome, isComplete: Bool) {
+        guard let index = resultsTab(id) else { return }
+        tabs[index].results?.entries = entries
+        tabs[index].results?.duplicates = duplicates
+        finishResults(id, outcome, isComplete: isComplete)
+    }
+
     func finishResults(_ id: UUID, _ outcome: FindOutcome, isComplete: Bool) {
         guard let index = resultsTab(id) else { return }
         tabs[index].results?.outcome = outcome
@@ -1832,6 +2043,11 @@ public final class Panel {
         if workspace?.find?.id == results.id, workspace?.find?.isSearching == true { return "Searching…" }
         if results.outcome.reachedLimit { return "Stopped at \(FileFinder.limit.formatted()) results" }
         if !results.isComplete { return "Stopped" }
+        let unreadable = results.outcome.unreadable > 0 ? "\(results.outcome.unreadable.formatted()) couldn't be read" : nil
+        if let duplicates = results.duplicates {
+            let groups = "\(duplicates.groupCount.formatted()) group\(duplicates.groupCount == 1 ? "" : "s") · \(FileSize.format(duplicates.total)) could be freed"
+            return unreadable.map { "\(groups) · \($0)" } ?? groups
+        }
         return results.outcome.unreadable > 0 ? "\(results.outcome.unreadable.formatted()) couldn't be read" : nil
     }
 
@@ -1967,6 +2183,25 @@ public final class Panel {
         refreshMarks()
     }
 
+    /// Marks every copy but one in each duplicate group, so trashing the marks leaves one of each.
+    /// The oldest stays, or with `keepNewest`, the newest. Only rows on show count.
+    public func markExtraCopies(keepNewest: Bool = false) {
+        guard let duplicates = tab.results?.duplicates else { return }
+        tabs[tabIndex].marked = Set(duplicates.extraCopies(in: rows, keepNewest: keepNewest))
+        refreshMarks()
+    }
+
+    /// For a duplicates tab's row: whether it starts a group, what to note beside its name, and what to say.
+    public func duplicateNote(at row: Int) -> (startsGroup: Bool, note: String?, spoken: String)? {
+        guard let duplicates = tab.results?.duplicates, rows.indices.contains(row), let group = duplicates.group[rows[row].url.path] else { return nil }
+        let startsGroup = row == 0 || duplicates.group[rows[row - 1].url.path] != group
+        var notes: [String] = []
+        if startsGroup { notes.append("frees \(FileSize.format(duplicates.frees[group] ?? 0))") }
+        if duplicates.clones.contains(rows[row].url.path) { notes.append("clone, frees nothing") }
+        let note = notes.isEmpty ? nil : notes.joined(separator: " · ")
+        return (startsGroup, note, "group \(group + 1)" + (note.map { ", \($0)" } ?? ""))
+    }
+
     /// Flips files only, so folders aren't swept up in a bulk action.
     public func invertMarks() {
         for entry in rows where !entry.isParent && !entry.opensAsFolder {
@@ -2063,6 +2298,13 @@ public final class Panel {
         }
     }
 
+    /// Every tab sorted by `key` goes back to sorting by name, once its column has been hidden.
+    func forgetSort(_ key: FileSort.Key) {
+        let wasSorted = tab.sort.key == key
+        for index in tabs.indices where tabs[index].sort.key == key { tabs[index].sort = FileSort() }
+        if wasSorted { refresh() }
+    }
+
     // MARK: Quick search
 
     public func search(typing text: String) {
@@ -2096,7 +2338,13 @@ public final class Panel {
     // MARK: Sorting
 
     public func sort(by key: FileSort.Key) {
+        // Sorting by a column that's hidden shows it, so the order on screen can be seen to be right.
+        if let column = ExtraColumn(key), workspace?.columns.contains(column) == false {
+            workspace?.toggleColumn(column)
+        }
         tabs[tabIndex].sort = tab.sort.toggled(isResults && key == .ext ? .folder : key)
+        // The values it sorts by may not be in the listing yet.
+        if let column = ExtraColumn(key), !loadedDetails.isSuperset(of: column.details) { return load(cursor: cursorEntry?.url) }
         // A load in flight has the old order, so restart it with the new one.
         guard !isLoading else { return load(cursor: cursorEntry?.url) }
         generation += 1
@@ -2104,7 +2352,8 @@ public final class Panel {
         let (entries, sort, cursor) = (tab.entries, tab.sort, cursorEntry?.url)
         isLoading = true
         loading = Task {
-            let sorted = await Task.detached(priority: .userInitiated) { sort.sorted(entries) }.value
+            let duplicates = tab.results?.duplicates
+            let sorted = await Task.detached(priority: .userInitiated) { duplicates?.sorted(entries, by: sort) ?? sort.sorted(entries) }.value
             guard current == generation else { return }
             isLoading = false
             tabs[tabIndex].entries = sorted

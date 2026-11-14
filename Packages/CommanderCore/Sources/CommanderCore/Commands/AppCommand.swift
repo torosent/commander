@@ -95,6 +95,8 @@ extension Workspace {
             AppCommand("Free Up Space", "⌘⇧K", "chart.pie", enabled: idle) { [self] in beginCleanup() },
             AppCommand("Find Files", "⌘F", "magnifyingglass", enabled: idle) { [self] in beginFind() },
             AppCommand("Show All Files Below", "⌘B", "list.bullet.indent", enabled: idle) { [self] in showAllFiles() },
+            AppCommand("Find Duplicates", "⌥⌘D", "square.on.square", enabled: idle) { [self] in findDuplicates() },
+            AppCommand("Find Duplicates on This Volume", "", "square.on.square", enabled: idle) { [self] in findDuplicates(onVolume: true) },
             AppCommand("Stop Search", "Esc", "stop", enabled: find?.isSearching == true) { [self] in find?.stop() },
             AppCommand("Move Here", "⌥⌘V", "arrow.down.doc", enabled: idle) { [self] in paste(desktop.pastedFiles(), move: true) },
             AppCommand("Copy Path", "⌥⌘C", "link") { [self] in copyPath() },
@@ -106,12 +108,16 @@ extension Workspace {
             AppCommand("Bookmarks", "⌘D", "bookmark", enabled: idle) { [self] in beginBookmarks() },
             AppCommand("Bookmark This Folder", "", "bookmark.fill", enabled: !panel.isInsideArchive && !panel.isResults) { [self] in addBookmark() },
             AppCommand("Get Info", "⌘I", "info.circle", enabled: idle) { [self] in beginInfo() },
+            AppCommand("Set Dates…", "", "calendar", enabled: chosen) { [self] in beginSetDates() },
             AppCommand("Share…", "", "square.and.arrow.up", enabled: chosen) { [self] in share() },
             AppCommand("Download Now", "", "icloud.and.arrow.down", enabled: chosen) { [self] in download() },
             AppCommand("Remove Download", "", "icloud.slash", enabled: chosen) { [self] in download(evict: true) },
             AppCommand("Open Terminal Here", "⌘⇧T", "terminal") { [self] in openTerminal() },
             AppCommand("Go to Command Line", "⌘L", "chevron.right") { [self] in focusCommandLine() },
             AppCommand("Stop Job", "", "stop", enabled: jobs.current != nil) { [self] in jobs.stopCurrent() },
+            AppCommand(jobs.current?.isPaused == true ? "Resume Job" : "Pause Job", "", jobs.current?.isPaused == true ? "play" : "pause",
+                       enabled: jobs.current != nil, id: "pause job") { [self] in togglePause() },
+            AppCommand("Job Queue", "", "list.number", enabled: idle && (jobs.current != nil || !jobs.waiting.isEmpty)) { [self] in beginQueue() },
             AppCommand("Stop Command", "", "stop", enabled: runningCommand != nil) { [self] in stopCommand() },
             AppCommand("Mark or Unmark", "Space", "checkmark.circle") { panel.toggleMark() },
             AppCommand("Mark All", "⌘A", "checkmark.circle.fill") { panel.markAll() },
@@ -119,6 +125,10 @@ extension Workspace {
             AppCommand("Clear Marks", "Esc", "circle") { panel.clearMarks() },
             AppCommand("Mark by Pattern", "+", "plus.circle") { [self] in beginPattern(marks: true) },
             AppCommand("Unmark by Pattern", "-", "minus.circle") { [self] in beginPattern(marks: false) },
+            AppCommand("Mark Extra Copies", "", "checkmark.circle.badge.questionmark", enabled: panel.tab.results?.duplicates != nil) { panel.markExtraCopies() },
+            AppCommand("Mark Extra Copies, Keeping Newest", "", "checkmark.circle.badge.questionmark", enabled: panel.tab.results?.duplicates != nil) {
+                panel.markExtraCopies(keepNewest: true)
+            },
             AppCommand("Back", "⌘[", "chevron.left", enabled: panel.canGoBack) { panel.goBack() },
             AppCommand("Forward", "⌘]", "chevron.right", enabled: panel.canGoForward) { panel.goForward() },
             AppCommand("Enclosing Folder", "⌘↑", "arrow.up") { panel.goUp() },
@@ -138,10 +148,17 @@ extension Workspace {
             AppCommand("Sort by Extension", "⌃⌘2", "arrow.up.arrow.down") { panel.sort(by: .ext) },
             AppCommand("Sort by Size", "⌃⌘3", "arrow.up.arrow.down") { panel.sort(by: .size) },
             AppCommand("Sort by Modified", "⌃⌘4", "arrow.up.arrow.down") { panel.sort(by: .modified) },
+            AppCommand("Sort by Created", "⌃⌘5", "arrow.up.arrow.down") { panel.sort(by: .created) },
+            AppCommand("Sort by Kind", "⌃⌘6", "arrow.up.arrow.down") { panel.sort(by: .kind) },
+            AppCommand("Sort by Permissions", "⌃⌘7", "arrow.up.arrow.down") { panel.sort(by: .permissions) },
             AppCommand(showHidden ? "Hide Hidden Files" : "Show Hidden Files", "⌘⇧.", "eye.slash") { [self] in toggleHidden() },
             AppCommand("Refresh", "⌘R", "arrow.clockwise") { panel.refresh() },
             AppCommand("Open Full Disk Access Settings", "", "lock.open") { [self] in desktop.openFullDiskAccess() },
         ]
+        for column in ExtraColumn.allCases {
+            let verb = columns.contains(column) ? "Hide" : "Show"
+            list.append(AppCommand("\(verb) \(column.title) Column", "", "rectangle.split.3x1", id: "column " + column.rawValue) { [self] in toggleColumn(column) })
+        }
         for place in Places.favorites() + volumes {
             list.append(AppCommand("Go to \(place.title)", "", "folder", id: place.url.path) { panel.navigate(to: place.url) })
         }

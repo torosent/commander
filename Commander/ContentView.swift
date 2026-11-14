@@ -90,7 +90,7 @@ private struct TitleStrip: View {
         .overlay(alignment: .trailing) {
             // Something else has the status bar, so the running job shows here.
             if let job = workspace.jobs.current, workspace.pending != nil || workspace.isTyping {
-                Text("\(JobText.verb(job.kind)) \(Int(job.fraction * 100))%")
+                Text("\(job.isPaused ? "Paused" : JobText.verb(job.kind)) \(Int(job.fraction * 100))%")
                     .foregroundStyle(Theme.dim)
                     .padding(.trailing, 14)
             }
@@ -125,12 +125,16 @@ private struct StatusBar: View {
                 CompareChoiceBar(workspace: workspace, choice: choice)
             } else if let pending = workspace.pending, let draft = pending.archive {
                 CompressBar(workspace: workspace, pending: pending, draft: draft)
+            } else if let pending = workspace.pending, let draft = pending.dates {
+                DatesBar(workspace: workspace, pending: pending, draft: draft)
             } else if let pending = workspace.pending {
                 OperationBar(workspace: workspace, pending: pending)
             } else if let session = workspace.cleanupSession, workspace.jobs.current == nil {
                 CleanupBar(workspace: workspace, session: session)
             } else if let bar = workspace.bookmarkBar {
                 BookmarksBar(workspace: workspace, bar: bar)
+            } else if let chosen = workspace.queueChosen {
+                QueueBar(workspace: workspace, chosen: chosen)
             } else if let panel = workspace.filterPanel {
                 FilterBar(workspace: workspace, panel: panel)
             } else if let archive = workspace.passwordArchive {
@@ -198,6 +202,7 @@ enum JobText {
         case .extract: "Extracting"
         case .compress: "Compressing"
         case .sync: "Syncing"
+        case .setDates: "Setting dates"
         }
     }
 }
@@ -208,14 +213,21 @@ private struct JobBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("\(JobText.verb(job.kind)) \(min(job.itemsDone + 1, job.itemCount)) of \(job.itemCount)")
+            if job.isPaused {
+                Image(systemName: "pause.fill").foregroundStyle(Theme.ink).accessibilityHidden(true)
+            }
+            Text("\(job.isPaused ? "Paused" : JobText.verb(job.kind)) \(min(job.itemsDone + 1, job.itemCount)) of \(job.itemCount)")
                 .fontWeight(.semibold).foregroundStyle(Theme.ink)
             Text(job.currentName).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
             ProgressView(value: job.fraction).progressViewStyle(.linear)
             Text("\(Int(job.fraction * 100))%")
             if !workspace.jobs.waiting.isEmpty {
-                Text("\(workspace.jobs.waiting.count) waiting")
+                Button("\(workspace.jobs.waiting.count) waiting", action: workspace.beginQueue)
+                    .buttonStyle(.plain)
+                    .underline()
+                    .accessibilityHint("Shows the jobs waiting to run")
             }
+            Button(job.isPaused ? "Resume" : "Pause", action: workspace.togglePause)
             Button("Stop", action: workspace.jobs.stopCurrent)
         }
     }
@@ -270,6 +282,7 @@ private struct OperationBar: View {
         case .extract: "Extract"
         case .compress: "Compress"
         case .sync: "Sync"
+        case .setDates: "Set Dates"
         }
     }
 
@@ -278,7 +291,7 @@ private struct OperationBar: View {
         case .copy, .extract, .compress, .sync: Theme.goFill
         case .move: Theme.moveFill
         case .trash, .delete: Theme.removeFill
-        case .rename: Theme.cursor
+        case .rename, .setDates: Theme.cursor
         }
     }
 
@@ -288,7 +301,7 @@ private struct OperationBar: View {
         case .copy, .extract, .compress, .sync: KeyTone.copy.ink
         case .move: KeyTone.move.ink
         case .trash, .delete: KeyTone.trash.ink
-        case .rename: Color(nsColor: Palette.cursorInk)
+        case .rename, .setDates: Color(nsColor: Palette.cursorInk)
         }
     }
 
@@ -297,6 +310,7 @@ private struct OperationBar: View {
         case .copy, .move, .rename, .extract, .compress, .sync: "\(verb) to \(preview.folder?.lastPathComponent ?? "")"
         case .trash: "Move \(items) to Trash"
         case .delete: "Permanently delete \(items)"
+        case .setDates: "Set the dates of \(items)"
         }
     }
 
@@ -306,6 +320,7 @@ private struct OperationBar: View {
         switch preview.kind {
         case .trash: parts.append("You can restore these from the Trash")
         case .delete: parts.append("This can't be undone")
+        case .setDates: parts.append("⌘Z puts the old dates back")
         case .copy, .move, .rename, .extract, .compress, .sync:
             if preview.items.count > conflicts { parts.append("\(preview.items.count - conflicts) new") }
             if conflicts > 0 {
@@ -374,6 +389,61 @@ private struct CompressBar: View {
         }
         // The table redraws in the same pass, and SwiftUI would undo a focus change made during it.
         .onAppear { DispatchQueue.main.async { isFocused = true } }
+    }
+}
+
+/// The dates for Set Dates. The rows show the new dates as they're typed, and a blank field leaves that date alone.
+private struct DatesBar: View {
+    private enum Field {
+        case created, modified
+    }
+
+    let workspace: Workspace
+    let pending: PendingOperation
+    let draft: DateDraft
+
+    @FocusState private var focus: Field?
+
+    private var count: Int { pending.preview.items.count }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "calendar").foregroundStyle(Theme.ink).accessibilityHidden(true)
+            Text("Set the dates of \(count) item\(count == 1 ? "" : "s")")
+                .fontWeight(.semibold).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
+            field("Modified", \.modified, .modified)
+            field("Created", \.created, .created)
+            Text(workspace.datesProblem ?? "Blank leaves it as it is · Tab moves").foregroundStyle(Theme.dim).lineLimit(1)
+            Spacer()
+            Button("Cancel", action: workspace.cancelOperation)
+            Button("Set Dates  ↩", action: workspace.runOperation)
+                .buttonStyle(RunButtonStyle(fill: Theme.cursor, ink: Color(nsColor: Palette.cursorInk)))
+                .disabled(workspace.datesProblem != nil)
+        }
+        .onAppear { DispatchQueue.main.async { focus = .modified } }
+        .onChange(of: workspace.datesProblem) { _, problem in Announcement.say(problem) }
+    }
+
+    private func field(_ title: String, _ path: WritableKeyPath<DateDraft, String>, _ name: Field) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            TextField(title, text: Binding(
+                get: { draft[keyPath: path] },
+                set: { text in
+                    var next = draft
+                    next[keyPath: path] = text
+                    workspace.updateDates(next)
+                }
+            ), prompt: Text("unchanged"))
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 12, design: .monospaced))
+            .labelsHidden()
+            .frame(width: 140)
+            .focused($focus, equals: name)
+            .onSubmit(workspace.runOperation)
+            .onExitCommand(perform: workspace.cancelOperation)
+            .accessibilityLabel("\(title) date")
+        }
     }
 }
 
@@ -631,6 +701,78 @@ private struct BookmarksBar: View {
             case "x": workspace.removeBookmark()
             case let digit where digit.count == 1 && ("1"..."9").contains(digit):
                 workspace.goToBookmark(Int(digit)! - 1)
+            default: return .ignored
+            }
+        }
+        return .handled
+    }
+}
+
+/// The job running and those waiting. P pauses or resumes, F runs the chosen one next, X cancels it.
+private struct QueueBar: View {
+    let workspace: Workspace
+    let chosen: Int
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "list.number").foregroundStyle(Theme.ink).accessibilityHidden(true)
+            if let job = workspace.jobs.current {
+                Text("\(job.isPaused ? "Paused" : "Running"): \(job.title)").fontWeight(.semibold).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
+            } else {
+                Text("Nothing running").fontWeight(.semibold).foregroundStyle(Theme.ink)
+            }
+            if workspace.jobs.waiting.isEmpty {
+                Text("Nothing waiting")
+            } else {
+                Text("Then")
+                ScrollView(.horizontal) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(workspace.jobs.waiting.enumerated()), id: \.element.id) { index, job in
+                            chip(index, job)
+                        }
+                    }
+                }
+                .scrollIndicators(.never)
+            }
+            Spacer(minLength: 8)
+            Text("P pause · F first · X cancel").lineLimit(1).fixedSize()
+            Button("Done  esc", action: workspace.closeQueue)
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .onKeyPress(phases: .down, action: handle)
+        .onAppear { DispatchQueue.main.async { isFocused = true } }
+        .onChange(of: chosen) { _, chosen in
+            if workspace.jobs.waiting.indices.contains(chosen) { Announcement.say(workspace.jobs.waiting[chosen].title) }
+        }
+    }
+
+    private func chip(_ index: Int, _ job: Job) -> some View {
+        let isChosen = index == chosen
+        return Text("\(index + 1)  \(job.title)")
+            .lineLimit(1)
+            .foregroundStyle(isChosen ? Color(nsColor: Palette.cursorInk) : Theme.ink)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(isChosen ? Theme.cursor : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .accessibilityLabel("Waiting, \(index + 1): \(job.title)")
+            .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    private func handle(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        switch press.key {
+        case .leftArrow, .upArrow: workspace.stepQueue(by: -1)
+        case .rightArrow, .downArrow: workspace.stepQueue(by: 1)
+        case .escape: workspace.closeQueue()
+        default:
+            switch press.characters.lowercased() {
+            case "p": workspace.togglePause()
+            case "f": workspace.moveChosenJobToFront()
+            case "x": workspace.cancelChosenJob()
             default: return .ignored
             }
         }

@@ -67,9 +67,11 @@ struct MultiRenameView: View {
             number("Step", \.counterStep, in: -999...999)
             number("Digits", \.counterDigits, in: 1...9)
             Spacer(minLength: 0)
-            Text("[N] name · [N1-5] part · [E] ext · [C] counter · [YMD] date")
+            Text("[N] name · [N1-5] part · [E] ext · [C] counter · [YMD] date · [EXIF] taken · [Artist] [Title] [Album] [Track]")
                 .lineLimit(1)
+                .truncationMode(.middle)
                 .layoutPriority(-1)
+                .help("[EXIF] is the date a photo was taken. [Artist], [Title], [Album] and [Track] come from a song's tags.")
         }
         .foregroundStyle(Theme.dim)
         .padding(.horizontal, 12)
@@ -148,13 +150,15 @@ private struct RenameRowView: View {
             lane.frame(width: 84)
             RenameColumns(
                 name: row.name, ext: row.ext, size: size, modified: modified,
-                symbol: row.problem == nil ? "doc" : "exclamationmark.triangle",
+                symbol: row.problem != nil ? "exclamationmark.triangle" : row.warning != nil ? "questionmark.circle" : "doc",
                 ink: row.problem != nil || row.isChanged ? Theme.ink : Theme.dim,
                 isBold: row.problem != nil || row.isChanged,
                 // The new name's type, because a changed extension changes the icon.
-                fileIcon: row.problem == nil ? FileIconView(name: row.fileName, url: row.isChanged ? nil : row.entry.url, modified: row.entry.modified) : nil
+                fileIcon: row.problem == nil && row.warning == nil
+                    ? FileIconView(name: row.fileName, url: row.isChanged ? nil : row.entry.url, modified: row.entry.modified) : nil
             )
             .background(row.problem == nil ? Color.clear : Theme.band)
+            .help(row.problem ?? row.warning ?? "")
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
@@ -165,6 +169,7 @@ private struct RenameRowView: View {
 
     private var description: String {
         if let problem = row.problem { return "\(row.entry.fileName) to \(row.fileName). \(problem)" }
+        if let warning = row.warning { return "\(row.entry.fileName) to \(row.fileName). \(warning)" }
         return row.isChanged ? "\(row.entry.fileName) to \(row.fileName)" : "\(row.entry.fileName) stays the same"
     }
 
@@ -235,6 +240,10 @@ struct RenameBar: View {
             Text(title).fontWeight(.semibold).foregroundStyle(Theme.ink).lineLimit(1)
             if let problem = session.firstProblem?.problem {
                 Text(problem).foregroundStyle(Theme.dim).lineLimit(1)
+            } else if session.isReadingTags {
+                Text("Reading tags…").foregroundStyle(Theme.dim).lineLimit(1)
+            } else if session.warningCount > 0 {
+                Text("\(session.warningCount) file\(session.warningCount == 1 ? " has" : "s have") an empty tag").foregroundStyle(Theme.dim).lineLimit(1)
             }
             Spacer()
             Button("Cancel  esc", action: workspace.cancelRename)

@@ -19,6 +19,12 @@ struct FileTable: NSViewRepresentable {
     let focusTick: Int
     let scrollRequest: Int
     let edit: EditState?
+    let columns: [ExtraColumn]
+
+    /// An extra column's width, which the header matches. The last column also gets an 8pt trailing inset.
+    static func width(_ column: ExtraColumn) -> CGFloat {
+        Column(column).width
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -37,12 +43,7 @@ struct FileTable: NSViewRepresentable {
         // Keeps Edit > Select All enabled, which arrives here as `selectAll` and marks every row.
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        for (column, width) in Column.allCases.map({ ($0, $0.width) }) {
-            let tableColumn = NSTableColumn(identifier: column.identifier)
-            tableColumn.width = width
-            tableColumn.resizingMask = []
-            table.addTableColumn(tableColumn)
-        }
+        table.setColumns(columns, isResults: false)
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.registerForDraggedTypes([.fileURL])
@@ -123,9 +124,9 @@ struct FileTable: NSViewRepresentable {
             }
             isMarked = { [panel = view.workspace.panels[view.index]] in panel.isMarked($0) }
             table.setAccessibilityLabel("\(view.workspace.panels[view.index].tab.title) files")
-            table.showFolderColumn(view.workspace.panels[view.index].isResults)
+            let columnsChanged = table.setColumns(view.columns, isResults: view.workspace.panels[view.index].isResults)
 
-            if view.version != version {
+            if view.version != version || columnsChanged {
                 let panel = view.workspace.panels[view.index]
                 let shownFile = rows.indices.contains(cursor) ? rows[cursor].url : nil
                 let newFile = view.rows.indices.contains(view.cursor) ? view.rows[view.cursor].url : nil
@@ -302,7 +303,10 @@ struct FileTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
             let view = CursorRowView()
             configure(view, row)
-            view.wash = self.view.flatMap { RowStyle($0.workspace.panels[$0.index], rows[row])?.wash }
+            let panel = self.view.map { $0.workspace.panels[$0.index] }
+            view.wash = panel.flatMap { RowStyle($0, rows[row])?.wash }
+            // A line above each group of duplicates, so where one ends shows without a colour.
+            view.startsGroup = row > 0 && panel?.duplicateNote(at: row)?.startsGroup == true
             return view
         }
 
@@ -310,11 +314,13 @@ struct FileTable: NSViewRepresentable {
             guard let column, let kind = Column(rawValue: column.identifier.rawValue) else { return nil }
             let cell = tableView.makeView(withIdentifier: column.identifier, owner: nil) as? FileCell ?? FileCell(kind)
             cell.identifier = column.identifier
-            let style = view.flatMap { RowStyle($0.workspace.panels[$0.index], rows[row]) }
+            cell.trailingInset = column === tableView.tableColumns.last ? 8 : 0
+            let style = view.flatMap { RowStyle($0.workspace.panels[$0.index], rows[row], showsCreated: $0.columns.contains(.created)) }
             let panel = view?.workspace.panels[view?.index ?? 0]
             cell.show(
                 rows[row], isCursor: row == cursor && isActive, isMarked: isMarked(rows[row]), style: style,
-                isResults: panel?.isResults ?? false, isInsideArchive: panel?.isInsideArchive ?? false
+                isResults: panel?.isResults ?? false, isInsideArchive: panel?.isInsideArchive ?? false,
+                duplicate: kind == .name ? panel?.duplicateNote(at: row) : nil
             )
             return cell
         }
@@ -485,7 +491,15 @@ extension FileTable {
         menu.add("Get Info", action: workspace.beginInfo)
         if entries.contains(where: { $0.cloud == .inCloud }) { menu.add("Download Now") { workspace.download() } }
         if entries.contains(where: { $0.cloud == .downloaded }) { menu.add("Remove Download") { workspace.download(evict: true) } }
-        guard !panel.isResults else { return menu }
+        if !panel.isResults { menu.add("Set Dates…", action: workspace.beginSetDates) }
+        guard !panel.isResults else {
+            if panel.tab.results?.duplicates != nil {
+                menu.addItem(.separator())
+                menu.add("Mark Extra Copies") { panel.markExtraCopies() }
+                menu.add("Move to Trash") { workspace.begin(.trash, entries: entries) }
+            }
+            return menu
+        }
         if isMany {
             menu.add("Multi-Rename", action: workspace.beginRename)
         } else {
@@ -549,9 +563,11 @@ private struct RowStyle {
     var ink: NSColor
     var tag: String?
     var symbol: String?
+    /// New dates, shown in place of the old in their columns.
+    var dates: NewDates?
 
     @MainActor
-    init?(_ panel: Panel, _ entry: FileEntry) {
+    init?(_ panel: Panel, _ entry: FileEntry, showsCreated: Bool = false) {
         guard let state = panel.previewState(of: entry) else { return nil }
         let isMove = panel.previewKind == .move
         let (flow, flowInk) = isMove ? (Palette.moveWash, Palette.moveText) : (Palette.goWash, Palette.goText)
@@ -574,24 +590,42 @@ private struct RowStyle {
             wash = trashing ? Palette.removeWash : Palette.moveWash
             ink = trashing ? Palette.removeText : Palette.moveText
             symbol = trashing ? "trash" : "arrow.right"
+        case .redating(let new):
+            // Changing dates removes nothing and moves nothing, so it has no colour of its own.
+            (ink, symbol, dates) = (Palette.ink, "calendar", new)
+            // A new created date shows in its column, and here when that column is hidden.
+            if let created = new.created, !showsCreated { tag = "created \(RowFormat.date(created))" }
         }
     }
 }
 
 private enum Column: String, CaseIterable {
-    case name, ext, size, modified
+    case name, ext, size, modified, created, kind, permissions
+
+    init(_ extra: ExtraColumn) {
+        switch extra {
+        case .created: self = .created
+        case .kind: self = .kind
+        case .permissions: self = .permissions
+        }
+    }
 
     var identifier: NSUserInterfaceItemIdentifier { .init(rawValue) }
 
-    /// Matches the header in `PanelView`. Modified includes the 8pt trailing inset.
+    /// Matches the header in `PanelView`, apart from the last column's 8pt trailing inset.
     var width: CGFloat {
         switch self {
         case .name: 400
         case .ext: 96
         case .size: 84
-        case .modified: 114
+        case .modified, .created: 106
+        case .kind: 140
+        case .permissions: 88
         }
     }
+
+    /// Text that starts at the left needs a gap from a date or size that ends at the right just before it.
+    var leadingInset: CGFloat { self == .kind || self == .permissions ? 10 : 0 }
 }
 
 final class KeyTable: NSTableView {
@@ -630,12 +664,30 @@ final class KeyTable: NSTableView {
         reloadData()
     }
 
-    /// A results tab's rows come from many folders, so the extension's column gives way to a wider one.
-    func showFolderColumn(_ isShown: Bool) {
-        let width = isShown ? FileTable.folderWidth : 96
-        guard tableColumns.indices.contains(1), tableColumns[1].width != width else { return }
-        tableColumns[1].width = width
-        fitColumns(to: enclosingScrollView?.contentSize.width ?? bounds.width)
+    /// The four usual columns and any extra ones. A results tab's rows come from many folders, so there the
+    /// extension's column gives way to a wider folder one. Returns true if the set of columns changed.
+    @discardableResult
+    fileprivate func setColumns(_ extras: [ExtraColumn], isResults: Bool) -> Bool {
+        let wanted: [Column] = [.name, .ext, .size, .modified] + extras.map(Column.init)
+        let changed = tableColumns.map(\.identifier.rawValue) != wanted.map(\.rawValue)
+        if changed {
+            for column in tableColumns { removeTableColumn(column) }
+            for column in wanted {
+                let tableColumn = NSTableColumn(identifier: column.identifier)
+                tableColumn.resizingMask = []
+                addTableColumn(tableColumn)
+            }
+        }
+        var resized = changed
+        for (index, column) in wanted.enumerated().dropFirst() {
+            let width = (column == .ext && isResults ? FileTable.folderWidth : column.width) + (index == wanted.count - 1 ? 8 : 0)
+            if tableColumns[index].width != width {
+                tableColumns[index].width = width
+                resized = true
+            }
+        }
+        if resized { fitColumns(to: enclosingScrollView?.contentSize.width ?? bounds.width) }
+        return changed
     }
 
     /// The name column takes whatever the fixed columns leave, so every column stays on screen.
@@ -837,6 +889,7 @@ private final class CursorRowView: NSTableRowView {
     var isCursor = false { didSet { needsDisplay = true } }
     var isActivePanel = false { didSet { needsDisplay = true } }
     var wash: NSColor?
+    var startsGroup = false
 
     override var isTargetForDropOperation: Bool {
         didSet { needsDisplay = true }
@@ -846,6 +899,10 @@ private final class CursorRowView: NSTableRowView {
         if let wash {
             wash.setFill()
             bounds.fill(using: .sourceOver)
+        }
+        if startsGroup {
+            Palette.line.setFill()
+            NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
         }
         if isTargetForDropOperation {
             Palette.ink.setStroke()
@@ -867,6 +924,8 @@ private final class FileCell: NSView {
     private static let boldFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
 
     private let kind: Column
+    /// Set on whichever column is last, which keeps clear of the panel's edge.
+    var trailingInset: CGFloat = 0 { didSet { if trailingInset != oldValue { needsLayout = true } } }
     private let label = NSTextField(labelWithString: "")
     private let icon = NSImageView()
     private let dot = NSImageView()
@@ -878,7 +937,8 @@ private final class FileCell: NSView {
         super.init(frame: .zero)
         label.lineBreakMode = .byTruncatingTail
         label.font = Self.font
-        label.alignment = kind == .size || kind == .modified ? .right : .left
+        label.alignment = [.size, .modified, .created].contains(kind) ? .right : .left
+        if kind == .permissions { label.font = .monospacedSystemFont(ofSize: 12, weight: .regular) }
         addSubview(label)
         if kind == .name {
             icon.imageScaling = .scaleProportionallyDown
@@ -901,14 +961,16 @@ private final class FileCell: NSView {
             dot.frame = NSRect(x: 8, y: 7, width: 6, height: 6)
             icon.frame = NSRect(x: 19, y: 2, width: 16, height: 16)
             label.frame = NSRect(x: 39, y: y, width: max(bounds.width - 39, 0), height: height)
-        case .modified:
-            label.frame = NSRect(x: 0, y: y, width: bounds.width - 8, height: height)
         default:
-            label.frame = NSRect(x: 0, y: y, width: bounds.width, height: height)
+            let start = kind.leadingInset
+            label.frame = NSRect(x: start, y: y, width: max(bounds.width - start - trailingInset, 0), height: height)
         }
     }
 
-    func show(_ entry: FileEntry, isCursor: Bool, isMarked: Bool, style: RowStyle?, isResults: Bool, isInsideArchive: Bool) {
+    func show(
+        _ entry: FileEntry, isCursor: Bool, isMarked: Bool, style: RowStyle?, isResults: Bool, isInsideArchive: Bool,
+        duplicate: (startsGroup: Bool, note: String?, spoken: String)? = nil
+    ) {
         let isHidden = entry.isHidden && !entry.isParent
         let ink = isCursor ? Palette.cursorInk : style?.ink
             ?? (isMarked || (kind == .name && !isHidden) ? Palette.ink : Palette.dim)
@@ -918,7 +980,7 @@ private final class FileCell: NSView {
             let font = isMarked || style?.wash != nil || (entry.opensAsFolder && !entry.isParent) ? Self.boldFont : Self.font
             label.font = font
             let name = isResults ? entry.fileName : entry.name
-            if let tag = style?.tag {
+            if let tag = style?.tag ?? duplicate?.note {
                 let text = NSMutableAttributedString(string: name, attributes: [.font: font, .foregroundColor: ink])
                 text.append(NSAttributedString(string: "   \(tag)", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: ink]))
                 label.attributedStringValue = text
@@ -926,7 +988,7 @@ private final class FileCell: NSView {
                 label.stringValue = name
             }
             // The value rather than a label, which VoiceOver would read as well as the name.
-            label.setAccessibilityValue(description(of: entry, name: name, isMarked: isMarked, tag: style?.tag))
+            label.setAccessibilityValue(description(of: entry, name: name, isMarked: isMarked, tag: style?.tag ?? duplicate?.spoken))
             dot.isHidden = !isMarked
             dot.contentTintColor = ink
             iconKey = nil
@@ -947,7 +1009,14 @@ private final class FileCell: NSView {
             let size = entry.size.map(FileSize.format) ?? ""
             // Not on this Mac, so opening it means a download.
             label.stringValue = entry.cloud == .inCloud ? "☁︎ " + size : entry.cloud == .downloading ? "↓ " + size : size
-        case .modified: label.stringValue = entry.modified.map(RowFormat.date) ?? ""
+        case .modified:
+            label.stringValue = (style?.dates?.modified ?? entry.modified).map(RowFormat.date) ?? ""
+            label.font = style?.dates?.modified == nil ? Self.font : Self.boldFont
+        case .created:
+            label.stringValue = (style?.dates?.created ?? entry.created).map(RowFormat.date) ?? ""
+            label.font = style?.dates?.created == nil ? Self.font : Self.boldFont
+        case .kind: label.stringValue = entry.kind
+        case .permissions: label.stringValue = entry.permissions.map(FileInfo.symbolic) ?? ""
         }
     }
 

@@ -75,6 +75,7 @@ struct KeyColumn: View {
         case .extract: return title == "Extract"
         case .compress: return title == "Compress"
         case .sync: return title == "Compare"
+        case .setDates: return false
         }
     }
 

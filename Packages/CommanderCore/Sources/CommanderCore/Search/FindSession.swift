@@ -20,23 +20,26 @@ public final class FindSession {
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let volumes: [URL]
     @ObservationIgnored private let showHidden: Bool
+    /// Looks for files with the same contents rather than for names.
+    @ObservationIgnored let findsDuplicates: Bool
     /// The tab's name when it isn't a typed search, such as a flat view of one folder.
     @ObservationIgnored var title: String?
     @ObservationIgnored private var control = JobControl()
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(panel: Panel, folder: URL, volumes: [URL], showHidden: Bool) {
+    init(panel: Panel, folder: URL, volumes: [URL], showHidden: Bool, findsDuplicates: Bool = false) {
         self.panel = panel
         self.folder = folder
         self.volumes = volumes
         self.showHidden = showHidden
+        self.findsDuplicates = findsDuplicates
     }
 
     /// How the search ended, for anyone who can't see the footer.
     public var summary: String? {
         guard !isSearching, !query.isEmpty else { return nil }
         let count = panel.rows.count
-        let found = "\(count.formatted()) item\(count == 1 ? "" : "s") found"
+        let found = findsDuplicates && count == 0 ? "No duplicates found" : "\(count.formatted()) item\(count == 1 ? "" : "s") found"
         return panel.findStatus.map { "\(found). \($0)" } ?? found
     }
 
@@ -67,6 +70,16 @@ public final class FindSession {
         task = Task {
             try? await Task.sleep(for: .milliseconds(200))
             guard !control.isCancelled else { return }
+            if findsDuplicates {
+                let found = await Task.detached(priority: .userInitiated) {
+                    DuplicateFinder(roots: scope.roots(from: folder, volumes: volumes), showHidden: showHidden, control: control).run()
+                }.value
+                guard control === self.control else { return }
+                isSearching = false
+                // All at once and in groups, since nothing is known to be a duplicate until the end.
+                panel.fillDuplicates(id, found.entries, found.duplicates, found.outcome, isComplete: !control.isCancelled)
+                return
+            }
             let (stream, continuation) = AsyncStream.makeStream(of: [FileEntry].self)
             let running = Task.detached(priority: .userInitiated) {
                 // Here rather than on the main actor, because a sleeping network volume can take a while to answer.

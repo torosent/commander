@@ -40,6 +40,8 @@ struct CleanupView: View {
                 .fixedSize()
             }
             Spacer()
+            Button("Find Duplicates in Home  U", systemImage: "square.on.square", action: workspace.findDuplicatesInHome)
+                .disabled(workspace.pending != nil)
             if session.trashSize > 0 {
                 Text("Trash holds \(FileSize.format(session.trashSize))").lineLimit(1)
                 Button("Empty Trash…  E", systemImage: "trash.slash", action: workspace.emptyTrash)
@@ -172,6 +174,7 @@ struct CleanupView: View {
             switch press.characters.lowercased() {
             case "e": workspace.emptyTrash()
             case "g": workspace.showCleanupItem()
+            case "u" where workspace.pending == nil: workspace.findDuplicatesInHome()
             case "*": session.invertChoice()
             case "1" where session.hasScopeChoice: session.isLargestInHome = true
             case "2" where session.hasScopeChoice: session.isLargestInHome = false

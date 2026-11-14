@@ -13,7 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let workspace, workspace.jobs.current != nil || workspace.runningCommand != nil else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = "Something is still running"
+        let isPaused = workspace.jobs.current?.isPaused == true
+        alert.messageText = isPaused ? "A job is paused" : "Something is still running"
         alert.informativeText = "Quitting stops it and cancels any jobs waiting. Items already finished stay where they are."
         alert.addButton(withTitle: "Keep Running")
         alert.addButton(withTitle: "Stop and Quit")
@@ -44,6 +45,8 @@ struct CommanderApp: App {
         workspace.desktop = .app
         workspace.loadBookmarks(Preferences.bookmarks)
         workspace.saveBookmarks = Preferences.save(bookmarks:)
+        workspace.loadColumns(Preferences.columns)
+        workspace.saveColumns = Preferences.save(columns:)
         workspace.start()
         return workspace
     }()
@@ -115,6 +118,11 @@ private struct BrowseCommands: Commands {
             Button("Show All Files Below", action: workspace.showAllFiles)
                 .keyboardShortcut("b")
                 .disabled(workspace.isTyping)
+            Button("Find Duplicates…") { workspace.findDuplicates() }
+                .keyboardShortcut("d", modifiers: [.command, .option])
+                .disabled(workspace.isTyping)
+            Button("Find Duplicates on This Volume…") { workspace.findDuplicates(onVolume: true) }
+                .disabled(workspace.isTyping)
             Button("Show Actions") { NSApp.sendAction(#selector(KeyTable.showActions(_:)), to: nil, from: nil) }
                 .keyboardShortcut("m", modifiers: [.command, .option])
             Button("New Link in Other Panel") { workspace.beginNewLink() }
@@ -126,6 +134,7 @@ private struct BrowseCommands: Commands {
             Button("Get Info") { workspace.beginInfo() }
                 .keyboardShortcut("i")
                 .disabled(workspace.isTyping)
+            Button("Set Dates…", action: workspace.beginSetDates).disabled(workspace.isTyping)
             Button("Share…") { workspace.share() }.disabled(workspace.isTyping)
             Button("Download Now") { workspace.download() }.disabled(workspace.isTyping)
             Button("Remove Download") { workspace.download(evict: true) }.disabled(workspace.isTyping)
@@ -138,6 +147,10 @@ private struct BrowseCommands: Commands {
             operationButton("Move to Trash", .trash).keyboardShortcut(.delete)
             operationButton("Delete Permanently…", .delete).keyboardShortcut(.delete, modifiers: [.command, .option])
             Divider()
+            Button(workspace.jobs.current?.isPaused == true ? "Resume Job" : "Pause Job", action: workspace.togglePause)
+                .disabled(workspace.jobs.current == nil)
+            Button("Job Queue…", action: workspace.beginQueue)
+                .disabled(workspace.isTyping || (workspace.jobs.current == nil && workspace.jobs.waiting.isEmpty))
             Button("Stop Job", action: workspace.jobs.stopCurrent).disabled(workspace.jobs.current == nil)
             Button("Stop Command", action: workspace.stopCommand).disabled(workspace.runningCommand == nil)
             Button("Stop Search") { workspace.find?.stop() }.disabled(workspace.find?.isSearching != true)
@@ -177,6 +190,13 @@ private struct BrowseCommands: Commands {
             sortButton("Sort by Extension", .ext, "2")
             sortButton("Sort by Size", .size, "3")
             sortButton("Sort by Modified", .modified, "4")
+            sortButton("Sort by Created", .created, "5")
+            sortButton("Sort by Kind", .kind, "6")
+            sortButton("Sort by Permissions", .permissions, "7")
+            Divider()
+            ForEach(ExtraColumn.allCases, id: \.self) { column in
+                Toggle("\(column.title) Column", isOn: Binding(get: { workspace.columns.contains(column) }, set: { _ in workspace.toggleColumn(column) }))
+            }
             Divider()
             Button("Next Tab") { panel.nextTab(by: 1) }.keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { panel.nextTab(by: -1) }.keyboardShortcut("[", modifiers: [.command, .shift])
@@ -196,6 +216,8 @@ private struct BrowseCommands: Commands {
             Button("Mark All") { if let cleanup = workspace.cleanupSession { cleanup.chooseAll() } else { panel.markAll() } }
             Button("Invert Marks") { if let cleanup = workspace.cleanupSession { cleanup.invertChoice() } else { panel.invertMarks() } }
             Button("Clear Marks") { if let cleanup = workspace.cleanupSession { cleanup.chooseNone() } else { panel.clearMarks() } }
+            Button("Mark Extra Copies") { panel.markExtraCopies() }.disabled(panel.tab.results?.duplicates == nil)
+            Button("Mark Extra Copies, Keeping Newest") { panel.markExtraCopies(keepNewest: true) }.disabled(panel.tab.results?.duplicates == nil)
             Divider()
             Button("Mark by Pattern…") { workspace.beginPattern(marks: true) }
             Button("Unmark by Pattern…") { workspace.beginPattern(marks: false) }

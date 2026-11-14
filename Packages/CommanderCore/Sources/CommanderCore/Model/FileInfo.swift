@@ -169,6 +169,22 @@ public final class InfoSession {
         setPermissions(mode)
     }
 
+    /// Changes the dates given, and returns what they were so the change can be undone.
+    func setDates(_ dates: NewDates) -> DateChange? {
+        var change: DateChange?
+        apply { url throws(OperationError) in
+            let old = try FileDates.read(url)
+            try FileDates.set(dates, at: url)
+            let before = NewDates(created: dates.created == nil ? nil : old.created, modified: dates.modified == nil ? nil : old.modified)
+            change = DateChange(url: url, old: before, new: dates)
+        }
+        return change
+    }
+
+    func report(_ text: String) {
+        problem = text
+    }
+
     /// Tags typed as a comma-separated list.
     public func setTags(typed text: String) {
         let tags = text.split(separator: ",").map(String.init)
