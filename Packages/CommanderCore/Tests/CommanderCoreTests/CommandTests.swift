@@ -17,7 +17,7 @@ import Testing
         let temp = try TempFolder()
         let app = try await setup(temp)
         #expect(app.commands(matching: "").count == app.commands.count)
-        #expect(app.commands(matching: "sort").count == 4)
+        #expect(app.commands(matching: "sort").count == 7)
         #expect(app.commands(matching: "sort size").map(\.title) == ["Sort by Size"])
         #expect(app.commands(matching: "F5").map(\.title) == ["Copy to Other Panel"])
         #expect(app.commands(matching: "zzz").isEmpty)

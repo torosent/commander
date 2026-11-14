@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 public enum OperationKind: String, Sendable {
-    case copy, move, trash, delete, rename, extract, compress, sync
+    case copy, move, trash, delete, rename, extract, compress, sync, setDates
 }
 
 public enum ConflictChoice: CaseIterable, Sendable {
@@ -62,6 +62,8 @@ public struct PlannedItem: Identifiable, Sendable {
     public internal(set) var keepBothTarget: URL?
     /// True when an archive unpacks here as a folder.
     public internal(set) var unpacksArchive = false
+    /// What Set Dates gives it.
+    public internal(set) var dates: NewDates?
 
     public var id: URL { source.url }
 }
@@ -160,6 +162,16 @@ public struct OperationPreview: Sendable {
             items[index].keepBothTarget = free
         }
         return OperationPreview(kind: kind, folder: folder, items: items, alreadyThere: alreadyThere)
+    }
+
+    /// New dates for each item. Each can have its own, as an undo puts back what each one had.
+    static func setDates(_ changes: [(FileEntry, NewDates)], in folder: URL?) -> OperationPreview {
+        let items = changes.map { source, dates in
+            var item = PlannedItem(source: source, target: nil, existing: nil)
+            item.dates = dates
+            return item
+        }
+        return OperationPreview(kind: .setDates, folder: folder, items: items, alreadyThere: 0)
     }
 
     /// Packing files into one new archive. Only the first item has a target, because they all end up there.
@@ -286,6 +298,7 @@ public enum RowPreview: Equatable, Sendable {
     case merging
     case skipped
     case leaving
+    case redating(NewDates)
 }
 
 /// A previewed operation waiting for confirmation.
@@ -298,6 +311,8 @@ public struct PendingOperation {
     public var choice: ConflictChoice
     /// The name and format being typed, for a compress.
     public var archive: ArchiveDraft?
+    /// The dates being typed, for Set Dates.
+    public var dates: DateDraft?
 }
 
 /// A new archive's name, chosen in the status bar.

@@ -13,6 +13,7 @@ public final class Job: Identifiable {
     public fileprivate(set) var bytesDone: Int64 = 0
     public fileprivate(set) var totalBytes: Int64 = 0
     public fileprivate(set) var currentName = ""
+    public fileprivate(set) var isPaused = false
 
     fileprivate let control = JobControl()
     fileprivate let preview: OperationPreview
@@ -23,6 +24,23 @@ public final class Job: Identifiable {
         itemCount = preview.runCount(choice)
         self.preview = preview
         self.choice = choice
+    }
+
+    /// What it will do, for the queue list, such as "Copy 12 items to Docs".
+    public var title: String {
+        let items = "\(itemCount) item\(itemCount == 1 ? "" : "s")"
+        let folder = preview.folder?.lastPathComponent ?? ""
+        return switch kind {
+        case .copy: "Copy \(items) to \(folder)"
+        case .move: "Move \(items) to \(folder)"
+        case .trash: "Trash \(items)"
+        case .delete: "Delete \(items)"
+        case .rename: "Rename \(items)"
+        case .extract: "Extract to \(folder)"
+        case .compress: "Compress \(items)"
+        case .sync: "Sync \(items)"
+        case .setDates: "Set the dates of \(items)"
+        }
     }
 
     public var fraction: Double {
@@ -44,6 +62,8 @@ public struct JobReport: Sendable {
     /// What a copy or move made, from where, so it can be undone. Empty unless every item landed at a
     /// new name and nothing failed, because an undo that half works would be harder to trust than none.
     public var transfers: [FileRename] = []
+    /// What Set Dates changed, so it can be undone.
+    public var redates: [DateChange] = []
     public var isUndo = false
 
     /// Anything the user should see and dismiss rather than a passing note.
@@ -59,6 +79,7 @@ public struct JobReport: Sendable {
         case .extract: "Extracted"
         case .compress: "Compressed"
         case .sync: "Synced"
+        case .setDates: "Changed the dates of"
         }
         var text = kind == .rename && succeeded == 0 ? "Nothing was renamed." : "\(verb) \(succeeded) item\(succeeded == 1 ? "" : "s")."
         if wasStopped { text = "Stopped. " + text }
@@ -100,11 +121,34 @@ public final class JobQueue {
 
     public func stopCurrent() {
         current?.control.cancel()
+        current?.isPaused = false
     }
 
     public func stopAll() {
         waiting.removeAll()
         stopCurrent()
+    }
+
+    /// Holds the running job at its next safe point. Nothing waiting starts until it's resumed or stopped.
+    public func pauseCurrent() {
+        current?.control.pause()
+        current?.isPaused = true
+    }
+
+    public func resumeCurrent() {
+        current?.control.resume()
+        current?.isPaused = false
+    }
+
+    /// Takes a waiting job out before it starts.
+    public func cancel(_ id: UUID) {
+        waiting.removeAll { $0.id == id }
+    }
+
+    /// Makes a waiting job the next to run.
+    public func moveToFront(_ id: UUID) {
+        guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+        waiting.insert(waiting.remove(at: index), at: 0)
     }
 
     /// Waits for everything queued, including any cleanup of a stopped job.
@@ -145,6 +189,8 @@ public final class JobQueue {
     }
 
     nonisolated static func perform(_ preview: OperationPreview, _ choice: ConflictChoice, _ control: JobControl) -> JobReport {
+        // A rename can't pause halfway, since its files would wait under temporary names. It can wait to start.
+        control.waitWhilePaused()
         if preview.kind == .rename {
             let steps = preview.items.compactMap { item in item.target.map { FileRename(from: item.source.url, to: $0) } }
             var report = JobReport(RenameEngine.run(steps, control: control))
@@ -162,6 +208,7 @@ public final class JobQueue {
         var settled: Int64 = 0
         var moved = CopyEngine.Moves()
         for item in preview.items {
+            control.waitWhilePaused()
             guard !control.isCancelled else {
                 report.wasStopped = true
                 break
@@ -179,6 +226,13 @@ public final class JobQueue {
                     try FileManager.default.removeItem(at: item.source.url)
                 case .rename, .compress, .extract:
                     break
+                case .setDates:
+                    guard let dates = item.dates else { break }
+                    let old = try FileDates.read(item.source.url)
+                    try FileDates.set(dates, at: item.source.url)
+                    // Only what was changed is put back.
+                    let before = NewDates(created: dates.created == nil ? nil : old.created, modified: dates.modified == nil ? nil : old.modified)
+                    report.redates.append(DateChange(url: item.source.url, old: before, new: dates))
                 case .sync:
                     let result = try sync(item, engine)
                     report.keptNewer += result.keptNewer
@@ -264,6 +318,8 @@ public final class JobQueue {
         control.expect(bytes: sizes.reduce(0, +))
         var settled: Int64 = 0
         for (index, group) in zip(sizes.indices, groups) {
+            // Between archives only, since a folder being unpacked is already at its name.
+            control.waitWhilePaused()
             guard !control.isCancelled else {
                 report.wasStopped = true
                 break

@@ -3,6 +3,7 @@ import Foundation
 public struct FileSort: Hashable, Codable, Sendable {
     public enum Key: String, CaseIterable, Codable, Sendable {
         case name, ext, size, modified
+        case created, kind, permissions
         /// Stands in for the extension in a results tab, whose rows come from many folders.
         case folder
     }
@@ -46,6 +47,9 @@ public struct FileSort: Hashable, Codable, Sendable {
         case .folder: a.url.deletingLastPathComponent().path.localizedStandardCompare(b.url.deletingLastPathComponent().path)
         case .size: order(a.size ?? 0, b.size ?? 0)
         case .modified: order(a.modified ?? .distantPast, b.modified ?? .distantPast)
+        case .created: order(a.created ?? .distantPast, b.created ?? .distantPast)
+        case .kind: a.kind.localizedStandardCompare(b.kind)
+        case .permissions: order(a.permissions ?? 0, b.permissions ?? 0)
         }
     }
 

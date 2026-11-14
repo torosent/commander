@@ -111,8 +111,10 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | In Free Up Space: choose, trash the chosen, show in panel, empty the Trash | Space, Return, G, E then D |
 | In Free Up Space: choose the group, all, none, invert | ⇧Space or click its heading, ⌘A, ⇧⌘A, * |
 | In Free Up Space: largest in Home or this folder | 1 2 |
+| In Free Up Space: find duplicates in Home | U |
 | Find Files | ⌘F |
 | Show all files below this folder | ⌘B |
+| Find duplicates in this folder | ⌥⌘D |
 | In Find: this folder, this volume, all volumes | ⌘1 ⌘2 ⌘3 |
 | In results: stop the search, then close the tab | Esc |
 | Hidden files | ⌘⇧. |
@@ -126,8 +128,10 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | Move tab to other panel | ⌥⌘T |
 | Move tab left / right | ⌥⌘[ / ⌥⌘] |
 | Choosing tabs to compare: first, second | ↑ ↓, ← → |
-| Sort by name, extension, size, modified | ⌃⌘1 to ⌃⌘4 |
-| Undo rename, copy or move | ⌘Z |
+| Sort by name, extension, size, modified, created, kind, permissions | ⌃⌘1 to ⌃⌘7 |
+| Set Dates: next field, set, cancel | Tab, Return, Esc |
+| Job queue: choose, pause or resume, run first, cancel | ← →, P, F, X |
+| Undo rename, copy, move or dates | ⌘Z |
 
 ## Structure
 
@@ -535,48 +539,60 @@ Decided in M11:
 - The viewer selects bytes, not characters. In hex both ends are whole bytes and the copy is hex pairs. Esc lets go of a selection before it closes the viewer.
 - Verify Checksums reads `hash  name`, `hash *name` and BSD's `SHA256 (name) = hash`. Lines it can't read are skipped rather than counted as failures. A name that leads outside the file's folder is reported as BLOCKED and never read.
 
-### M12: Bigger jobs (planned)
+### M12: Bigger jobs
 
 **Find Duplicates**
 
-- [ ] Find Duplicates (⌥⌘D) in the active folder or volume, using Find's scopes and rules for hidden files and packages
-- [ ] Files are grouped by size, then by a hash of their first 64 KB, and only then compared byte for byte with the comparison Compare already uses, so most files are never read in full
-- [ ] Hard links to one file aren't duplicates. APFS clones share their space, so they're shown but tagged, because trashing one frees nothing. The spike decides whether the clone ID from `getattrlist` is reliable enough
-- [ ] Results open as a results tab, grouped, with the space each group could free
-- [ ] Mark Extra Copies marks all but one in each group, keeping the oldest by default. Removal is only ever Trash, through the usual preview
-- [ ] Free Up Space links to it for the home folder
+- [x] Find Duplicates (⌥⌘D) in the active folder or volume, using Find's scopes and rules for hidden files and packages
+- [x] Files are grouped by size, then by a hash of their first 64 KB, and only then compared byte for byte with the comparison Compare already uses, so most files are never read in full
+- [x] Hard links to one file aren't duplicates. APFS clones share their space, so they're shown but tagged, because trashing one frees nothing. The spike decides whether the clone ID from `getattrlist` is reliable enough
+- [x] Results open as a results tab, grouped, with the space each group could free
+- [x] Mark Extra Copies marks all but one in each group, keeping the oldest by default. Removal is only ever Trash, through the usual preview
+- [x] Free Up Space links to it for the home folder
 
 **More columns**
 
-- [ ] Created, Kind and Permissions can be shown as well as Name, Ext, Size and Modified, from the View menu, the header's right-click menu and the palette
-- [ ] The choice is global, because both panels share one column grid. Name keeps taking whatever room is left, and rows stay 20px
-- [ ] Each new column sorts, with ⌃⌘5 to ⌃⌘7
-- [ ] Listings read the extra values only while their column is shown, so the 100,000-file target still holds
+- [x] Created, Kind and Permissions can be shown as well as Name, Ext, Size and Modified, from the View menu, the header's right-click menu and the palette
+- [x] The choice is global, because both panels share one column grid. Name keeps taking whatever room is left, and rows stay 20px
+- [x] Each new column sorts, with ⌃⌘5 to ⌃⌘7
+- [x] Listings read the extra values only while their column is shown, so the 100,000-file target still holds
 
 **Changing dates**
 
-- [ ] Get Info's Created and Modified become editable for one item
-- [ ] Set Dates… sets them for the whole selection, as a bulk operation through `OperationPreview`, with the new date shown on each preview row
-- [ ] ⌘Z puts the old dates back
-- [ ] A link's own dates are set, never its target's
+- [x] Get Info's Created and Modified become editable for one item
+- [x] Set Dates… sets them for the whole selection, as a bulk operation through `OperationPreview`, with the new date shown on each preview row
+- [x] ⌘Z puts the old dates back
+- [x] A link's own dates are set, never its target's
 
 **Controlling the job queue**
 
-- [ ] Pause and Resume the running job. A copy pauses between blocks, never mid-rename, so a paused job leaves nothing half written
-- [ ] A queue list in the status bar shows waiting jobs. One can be moved to the front or cancelled before it starts
-- [ ] Quitting with a paused job asks, as it does with a running one
+- [x] Pause and Resume the running job. A copy pauses between blocks, never mid-rename, so a paused job leaves nothing half written
+- [x] A queue list in the status bar shows waiting jobs. One can be moved to the front or cancelled before it starts
+- [x] Quitting with a paused job asks, as it does with a running one
 
 **Rename tokens from metadata**
 
-- [ ] `[EXIF]` for the date a photo was taken, with the same date format choices as `[YMD]`, read through ImageIO
-- [ ] `[Artist]`, `[Title]`, `[Album]` and `[Track]` from audio tags, read through AVFoundation
-- [ ] Read only for rows on screen and cached, so a 1,000-file preview stays live. A file without the value leaves the token empty and the row shows a warning
+- [x] `[EXIF]` for the date a photo was taken, with the same date format choices as `[YMD]`, read through ImageIO
+- [x] `[Artist]`, `[Title]`, `[Album]` and `[Track]` from audio tags, read through AVFoundation
+- [x] Read in the background and cached, so a 1,000-file preview stays live. A file without the value leaves the token empty and the row shows a warning. Every file is read rather than only the rows on screen, as decided below
 
 **Tests:** duplicates across sizes, equal prefixes with different ends, hard links, clones, and hidden files; columns sorting and the listing staying fast; dates set, undone and refused on a locked file; a job paused mid-copy then resumed and stopped, checked byte for byte; tokens on sample photos and audio, and on files that lack them.
 
 **Exit:** a folder of photos can be de-duplicated and renamed by date taken without another app, and a long copy can be paused for something urgent.
 
-**Proposed keys:** ⌥⌘D find duplicates and ⌃⌘5 to ⌃⌘7 for the new columns' sorts. Both are free today.
+**Status:** code complete, with 602 tests passing. The prototype has palette entries for each addition and ⌥⌘D, but not yet the duplicates tab, the extra columns, the dates bar or the queue list. Nothing in M12 has been tried in the running app: a duplicates search of a real home folder and a whole volume, the group lines and notes, the columns' widths and the header's right-click menu, the dates bar and Get Info's date fields, pausing a long copy to an external drive, the queue list's keys, and renaming real photos and songs all need a hand check, as does VoiceOver on the duplicates tab and the queue list. iTunes-style tags in `.m4a` files are read but not tested, since the tests make only MP3s.
+
+Decided in M12:
+
+- Two files are clones when they're on one volume with the same APFS clone ID from `getattrlist`. The spike found an unchanged clone keeps its original's ID, a plain copy or a clone written to since gets one of its own, and a hard link shares the inode. A group frees one size for each set of blocks beyond the first, so a pair of clones frees nothing.
+- Empty files, links, packages and iCloud placeholders are left out of Find Duplicates: every empty file matches every other, a link isn't a copy, a package isn't one file, and reading a placeholder would download it.
+- Duplicates arrive all at once when the search ends, since nothing is known to be one until then. Groups are ordered by the space they'd free, with a line above each and the space on its first row. A copy left on its own after the others go drops out of the tab.
+- A duplicates tab can trash, because its Folder column shows where each copy is. Moving and deleting from it are still refused. Preview rows in any results tab now match by path, because names repeat there, which duplicates always do.
+- Mark Extra Copies keeps the oldest by modified date, or the newest from its second palette entry, with ties going to the shortest path. It looks only at rows on show, so a filter can't leave a group with nothing kept.
+- Kind is read from the extension and remembered, so it costs nothing to list or sort, and a link's kind is Alias as in Finder. Created and permissions are read only while their column is shown or a tab is sorted by them. Sorting by a hidden column shows it, and hiding a column sorts tabs that used it by name. Inside archives both stay blank.
+- Dates are typed as `2024-03-12 14:30` in this Mac's time zone, and a blank field leaves that date alone. Set Dates has no colour of its own, like rename, since it neither moves nor removes anything. Each preview row shows its new date in its column in bold, and a new created date also shows beside the name while the Created column is hidden. It isn't offered in archives or results tabs.
+- Jobs pause between blocks of a file, whose bytes so far sit under the hidden temporary name, and between files and items. A rename or a compress can only wait to start, and an extract pauses between archives, because a folder being unpacked is already at its name. Pause, Resume and the queue list have no keys of their own: they're in the palette, the File menu and the job bar.
+- Rename tokens read every file's tags, not only the rows on screen, because two new names can only be checked against each other once both are known. They're read in batches of 32 in the background, kept for the session, and Rename waits until they're in. `[EXIF]` uses the date taken, or failing that the date digitized, and `[Track]` has two digits. A `/` or `:` in a tag becomes `-`.
 
 ### M13: Your own commands, checked copies and paired panels (planned)
 

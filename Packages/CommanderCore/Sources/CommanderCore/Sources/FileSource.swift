@@ -2,7 +2,8 @@ import Foundation
 
 /// A place that can be listed and watched. Local folders implement it now, archives in milestone 6.
 public protocol FileSource: Sendable {
-    func list(_ url: URL, sort: FileSort) async throws(ListingError) -> Listing
+    /// `details` are the values only some columns show, which are read only when asked for.
+    func list(_ url: URL, sort: FileSort, details: ListingDetails) async throws(ListingError) -> Listing
     func watch(_ url: URL, onChange: @escaping @Sendable (FolderChange) -> Void) -> (any FileWatch)?
     /// Total size of a folder's files, or nil if it couldn't be measured.
     func folderSize(_ url: URL) async -> Int64?
@@ -10,6 +11,10 @@ public protocol FileSource: Sendable {
 
 public extension FileSource {
     func folderSize(_ url: URL) async -> Int64? { nil }
+
+    func list(_ url: URL, sort: FileSort) async throws(ListingError) -> Listing {
+        try await list(url, sort: sort, details: [])
+    }
 }
 
 public enum FolderChange: Sendable {

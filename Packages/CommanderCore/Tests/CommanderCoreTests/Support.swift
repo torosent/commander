@@ -31,3 +31,8 @@ final class TempFolder {
         return folder
     }
 }
+
+/// Bytes that won't match any other file by chance, for tests that compare contents.
+func random(_ count: Int) -> Data {
+    Data((0..<count).map { _ in UInt8.random(in: 0...255) })
+}

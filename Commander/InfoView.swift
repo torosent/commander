@@ -6,7 +6,7 @@ import SwiftUI
 /// soon as they're entered, as in Finder.
 struct InfoView: View {
     private enum Field {
-        case mode, tags
+        case created, modified, mode, tags
     }
 
     let workspace: Workspace
@@ -14,6 +14,8 @@ struct InfoView: View {
 
     @State private var mode = ""
     @State private var tags = ""
+    @State private var created = ""
+    @State private var modified = ""
     @FocusState private var focus: Field?
 
     private var info: FileInfo { session.info }
@@ -29,9 +31,13 @@ struct InfoView: View {
         .onAppear {
             mode = info.octal
             tags = info.tags.joined(separator: ", ")
+            created = info.created.map(FileDates.format) ?? ""
+            modified = info.modified.map(FileDates.format) ?? ""
             focus = .mode
         }
         .onChange(of: info.octal) { _, octal in mode = octal }
+        .onChange(of: info.created) { _, date in created = date.map(FileDates.format) ?? "" }
+        .onChange(of: info.modified) { _, date in modified = date.map(FileDates.format) ?? "" }
         .onExitCommand(perform: workspace.closeInfo)
     }
 
@@ -54,8 +60,8 @@ struct InfoView: View {
                 if let target = info.linkTarget { row("Points to", target) }
                 row("Size", sizeText)
                 row("On disk", onDiskText)
-                if let created = info.created { row("Created", created.formatted(date: .abbreviated, time: .shortened)) }
-                if let modified = info.modified { row("Modified", modified.formatted(date: .abbreviated, time: .shortened)) }
+                dateRow("Created", $created, .created, isCreated: true)
+                dateRow("Modified", $modified, .modified, isCreated: false)
                 if let cloud = info.cloud { row("iCloud", cloudText(cloud)) }
                 if !info.isFolder, let app = NSWorkspace.shared.urlForApplication(toOpen: info.url) {
                     row("Opens with", FileManager.default.displayName(atPath: app.path))
@@ -101,6 +107,19 @@ struct InfoView: View {
         .compositingGroup()
         .shadow(color: .black.opacity(0.42), radius: 21, y: 18)
         .onChange(of: session.problem) { _, problem in Announcement.say(problem) }
+    }
+
+    /// Typed as 2024-03-12 14:30, and changed when Return is pressed, like the other fields.
+    private func dateRow(_ title: String, _ text: Binding<String>, _ field: Field, isCreated: Bool) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(Theme.dim).gridColumnAlignment(.trailing)
+            TextField("\(title) date", text: text, prompt: Text("2024-03-12 14:30"))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .frame(width: 140)
+                .focused($focus, equals: field)
+                .onSubmit { workspace.setInfoDate(text.wrappedValue, isCreated: isCreated) }
+        }
     }
 
     private func row(_ title: String, _ value: String) -> some View {

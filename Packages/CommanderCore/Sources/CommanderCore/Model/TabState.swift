@@ -8,6 +8,8 @@ public struct FindResults: Sendable, Equatable {
     /// False until the search ran to its end, so a shorter list can't pass for the whole answer.
     public var isComplete = true
     public var outcome = FindOutcome()
+    /// Set when the tab shows Find Duplicates, whose rows come in groups.
+    public var duplicates: Duplicates?
 
     public init(id: UUID) {
         self.id = id

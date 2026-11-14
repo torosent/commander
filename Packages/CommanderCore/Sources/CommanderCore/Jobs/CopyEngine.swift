@@ -36,15 +36,30 @@ public final class JobControl: Sendable {
         public var syncs = 0
     }
 
-    private let state = OSAllocatedUnfairLock(initialState: (cancelled: false, snapshot: Snapshot()))
+    private let state = OSAllocatedUnfairLock(initialState: (cancelled: false, paused: false, snapshot: Snapshot()))
 
     public init() {}
 
     public var isCancelled: Bool { state.withLock(\.cancelled) }
+    public var isPaused: Bool { state.withLock(\.paused) }
     public var snapshot: Snapshot { state.withLock(\.snapshot) }
 
     public func cancel() {
         state.withLock { $0.cancelled = true }
+    }
+
+    public func pause() {
+        state.withLock { $0.paused = true }
+    }
+
+    public func resume() {
+        state.withLock { $0.paused = false }
+    }
+
+    /// Holds a job at a safe point while it's paused: between blocks of a file, or between files, never mid-rename.
+    /// A stop lets it go at once, so Stop and Quit still work on a paused job.
+    func waitWhilePaused() {
+        while state.withLock({ $0.paused && !$0.cancelled }) { usleep(20_000) }
     }
 
     func add(bytes: Int64) {
@@ -170,6 +185,7 @@ public struct CopyEngine: Sendable {
         var report = EngineReport()
         var written = Set<ino_t>()
         for name in try names(in: source) {
+            control.waitWhilePaused()
             guard !control.isCancelled else { throw .cancelled }
             let child = source.appending(path: name)
             let target = folder.appending(path: name)
@@ -266,6 +282,8 @@ public struct CopyEngine: Sendable {
                 progress.reported = Int64(copied)
                 progress.onProgress?()
             }
+            // Between blocks, into a temporary name, so a pause leaves nothing half written where it shows.
+            progress.control.waitWhilePaused()
             return progress.control.isCancelled ? COPYFILE_QUIT : COPYFILE_CONTINUE
         }
         copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(callback, to: UnsafeRawPointer.self))
@@ -391,6 +409,7 @@ public struct CopyEngine: Sendable {
         guard lstat(target.path, &existing) == 0, existing.st_mode & S_IFMT == S_IFDIR else { throw .wrongType }
         var written = Set<ino_t>()
         for name in try names(in: source) {
+            control.waitWhilePaused()
             guard !control.isCancelled else { throw .cancelled }
             let child = source.appending(path: name)
             var childTarget = target.appending(path: name)

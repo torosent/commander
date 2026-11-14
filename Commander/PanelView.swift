@@ -26,7 +26,8 @@ struct PanelView: View {
                     isActive: isActive,
                     focusTick: workspace.focusTick,
                     scrollRequest: panel.scrollRequest,
-                    edit: panel.edit
+                    edit: panel.edit,
+                    columns: workspace.columns
                 )
                 // Whole rows only: the spare space sits below the last row.
                 .frame(height: (geometry.size.height / FileTable.rowHeight).rounded(.down) * FileTable.rowHeight)
@@ -256,7 +257,7 @@ private struct PathBar: View {
             nav("chevron.right", "Forward", enabled: panel.canGoForward) { panel.goForward() }
             PlacesMenu(workspace: workspace, index: index)
             if panel.isResults {
-                Text("Find results").fontWeight(.semibold).foregroundStyle(Theme.ink).lineLimit(1)
+                Text(panel.tab.results?.duplicates != nil ? "Duplicates" : "Find results").fontWeight(.semibold).foregroundStyle(Theme.ink).lineLimit(1)
             }
             HStack(spacing: 4) {
                 ForEach(Array(crumbs.enumerated()), id: \.element.id) { offset, crumb in
@@ -353,11 +354,22 @@ private struct ColumnHeader: View {
             }
             heading("Size", .size, alignment: .trailing).frame(width: 84, alignment: .trailing)
             heading("Modified", .modified, alignment: .trailing).frame(width: 106, alignment: .trailing)
+            ForEach(workspace.columns, id: \.self) { column in
+                let alignment: Alignment = column == .created ? .trailing : .leading
+                heading(column.title, column.sortKey, alignment: alignment)
+                    .padding(.leading, column == .created ? 0 : 10)
+                    .frame(width: FileTable.width(column), alignment: alignment)
+            }
         }
         .font(Theme.label)
         .padding(.horizontal, 8)
         .frame(height: 22)
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
+        .contextMenu {
+            ForEach(ExtraColumn.allCases, id: \.self) { column in
+                Toggle(column.title, isOn: Binding(get: { workspace.columns.contains(column) }, set: { _ in workspace.toggleColumn(column) }))
+            }
+        }
     }
 
     private func heading(_ title: String, _ key: FileSort.Key, alignment: Alignment) -> some View {
@@ -437,6 +449,8 @@ private struct PanelNotice: View {
         } else if !panel.isLoading, panel.tab.entries.isEmpty {
             if !panel.isResults {
                 Text("This folder is empty.").foregroundStyle(Theme.dim).allowsHitTesting(false)
+            } else if let results = panel.tab.results, results.isComplete, results.duplicates?.groupCount == 0 {
+                Text("No duplicates found.").foregroundStyle(Theme.dim).allowsHitTesting(false)
             } else if panel.tab.title != "Find", panel.findStatus == nil {
                 Text("No files match.").foregroundStyle(Theme.dim).allowsHitTesting(false)
             }

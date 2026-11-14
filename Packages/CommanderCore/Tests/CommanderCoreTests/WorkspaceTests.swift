@@ -321,7 +321,7 @@ import Testing
 
 /// Slow enough for a sort to land mid-load. Honors the requested order, as a real source does.
 private struct SlowSource: FileSource {
-    func list(_ url: URL, sort: FileSort) async throws(ListingError) -> Listing {
+    func list(_ url: URL, sort: FileSort, details: ListingDetails) async throws(ListingError) -> Listing {
         try? await Task.sleep(for: .milliseconds(50))
         let entries = [("large", Int64(9)), ("small", Int64(1))].map {
             FileEntry(url: url.appending(path: $0.0), fileName: $0.0, size: $0.1, modified: nil, isDirectory: false)
