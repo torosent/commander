@@ -473,7 +473,7 @@ extension FileTable {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.add("Open") { panel.openCursor() }
-        if !entry.isDirectory { menu.addItem(openWith(entry.url)) }
+        if !entry.isDirectory || entry.isViewerDocumentPackage { menu.addItem(openWith(entry.url)) }
         menu.add("Quick Look", action: QuickLook.toggle)
         menu.addItem(.separator())
         if isMany { menu.addItem(.sectionHeader(title: "\(entries.count) Marked Items")) }

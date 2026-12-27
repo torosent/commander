@@ -171,15 +171,18 @@ private struct BrowseCommands: Commands {
             Button(workspace.viewer == nil ? "View Beside" : "Close Viewer", action: workspace.toggleViewer)
                 .keyboardShortcut("y")
                 .disabled(workspace.isTyping)
-            Button("Show as Text or Hex") { workspace.viewer?.toggleHex() }
+            Button("Toggle Preview and Source") { workspace.viewer?.togglePreview() }
+                .keyboardShortcut("j")
+                .disabled(workspace.viewer?.canTogglePreview != true)
+            Button("Toggle Hex View") { workspace.viewer?.toggleHex() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
-                .disabled(workspace.viewer == nil)
+                .disabled(workspace.viewer?.canToggleHex != true)
             Button("Find in Viewer") { workspace.viewer?.openSearch() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
-                .disabled(workspace.viewer?.file == nil)
+                .disabled(workspace.viewer?.canFind != true)
             Button("Find Next in Viewer") { workspace.viewer?.findNext() }
                 .keyboardShortcut("g")
-                .disabled(workspace.viewer?.searchText.isEmpty != false)
+                .disabled(workspace.viewer?.canFindNext != true)
             Button("Quick Look", action: QuickLook.toggle).keyboardShortcut("y", modifiers: [.command, .shift])
             Button(workspace.showHidden ? "Hide Hidden Files" : "Show Hidden Files") { workspace.toggleHidden() }
                 .keyboardShortcut(".", modifiers: [.command, .shift])

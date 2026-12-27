@@ -29,10 +29,15 @@ struct ViewerPanel: View {
             Image(systemName: "doc").foregroundStyle(Theme.dim).accessibilityHidden(true)
             Text(viewer.title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
             Spacer()
-            if viewer.file != nil, viewer.notice == nil {
-                Button(viewer.mode == .hex ? "Text" : "Hex", action: viewer.toggleHex)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.dim)
+            if viewer.notice == nil {
+                if let preview = viewer.preview {
+                    modeButton(preview.label, .preview, viewer.togglePreview)
+                    modeButton("Source", .text, viewer.showSource)
+                } else if viewer.canToggleHex {
+                    let document = viewer.regularMode == .quickLook
+                    modeButton(document ? "Preview" : "Text", document ? .quickLook : .text, viewer.toggleHex)
+                }
+                if viewer.canToggleHex { modeButton("Hex", .hex, viewer.toggleHex) }
             }
             Button(action: workspace.closeViewer) {
                 Image(systemName: "xmark").foregroundStyle(Theme.dim)
@@ -46,20 +51,34 @@ struct ViewerPanel: View {
         .overlay(alignment: .bottom) { Theme.line.frame(height: 1) }
     }
 
+    private func modeButton(_ title: String, _ mode: Viewer.Mode, _ action: @escaping () -> Void) -> some View {
+        let selected = viewer.mode == mode
+        return Button(title) { if !selected { action() } }
+            .buttonStyle(.plain)
+            .font(Theme.label)
+            .fontWeight(selected ? .semibold : .regular)
+            .foregroundStyle(selected ? Theme.ink : Theme.dim)
+            .padding(.horizontal, 4)
+            .frame(height: 20)
+            .background(selected ? Theme.band : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     @ViewBuilder
     private var content: some View {
         if let notice = viewer.notice {
             Text(notice).foregroundStyle(Theme.dim)
-        } else if viewer.mode == .quickLook, let url = viewer.url {
-            QuickLookView(url: url, modified: viewer.modified)
-        } else if let file = viewer.file {
-            PagedView(file: file, url: viewer.url, mode: viewer.mode, focusTick: workspace.viewerFocusTick, workspace: workspace, viewer: viewer)
+        } else if viewer.url != nil {
+            ViewerContent(workspace: workspace, viewer: viewer, focusTick: workspace.viewerFocusTick)
         }
     }
 
     private var footer: some View {
         HStack {
-            Text(viewer.file.map { FileSize.format($0.size) } ?? "")
+            if let file = viewer.file { Text(FileSize.format(file.size)) }
+            if viewer.mode == .text, let message = viewer.previewNotice {
+                Text(message).foregroundStyle(Theme.ink).lineLimit(1).layoutPriority(1)
+            }
             Spacer()
             Text(viewer.modified?.formatted(date: .abbreviated, time: .shortened) ?? "")
         }
@@ -107,63 +126,126 @@ private struct ViewerFindBar: View {
     }
 }
 
-private struct QuickLookView: NSViewRepresentable {
-    let url: URL
-    let modified: Date?
+private struct ViewerContent: NSViewRepresentable {
+    let workspace: Workspace
+    let viewer: Viewer
+    let focusTick: Int
 
     final class Coordinator {
+        var focusTick: Int
         var modified: Date?
+        init(_ focusTick: Int) { self.focusTick = focusTick }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(focusTick) }
 
-    func makeNSView(context: Context) -> QLPreviewView {
-        QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
-    }
+    func makeNSView(context: Context) -> NSView { NSView() }
 
-    /// One view stays for every file, because a new one shows black until its first page is ready.
-    func updateNSView(_ view: QLPreviewView, context: Context) {
-        if view.previewItem?.previewItemURL != url {
-            view.previewItem = url as NSURL
-        } else if context.coordinator.modified != modified {
-            view.refreshPreviewItem()
+    func updateNSView(_ host: NSView, context: Context) {
+        let old = host.subviews.first
+        let focused = (host.window?.firstResponder as? NSView)?.isDescendant(of: host) == true
+        let content: NSView
+        let responder: NSView
+        if viewer.mode == .quickLook, let url = viewer.url {
+            // Keep one Quick Look view across files to avoid a black flash between previews.
+            let view = old as? DocumentView ?? DocumentView(frame: host.bounds, style: .normal) ?? DocumentView()
+            view.workspace = workspace
+            if view.previewItem?.previewItemURL != url {
+                view.previewItem = url as NSURL
+            } else if context.coordinator.modified != viewer.modified {
+                view.refreshPreviewItem()
+            }
+            context.coordinator.modified = viewer.modified
+            content = view
+            responder = view
+        } else if viewer.mode == .preview, let preview = viewer.preview {
+            let scroll = old as? NSScrollView ?? RichTextView.scrollView(frame: host.bounds)
+            guard let view = scroll.documentView as? RichTextView else { return }
+            view.workspace = workspace
+            view.show(preview, url: viewer.url, hit: viewer.previewHit, tick: viewer.hitTick)
+            content = scroll
+            responder = view
+        } else if let file = viewer.file {
+            let view = old as? PagedTextView ?? PagedTextView(frame: host.bounds)
+            view.workspace = workspace
+            view.show(file, url: viewer.url, hex: viewer.mode == .hex)
+            view.reveal(viewer.hit, tick: viewer.hitTick, length: viewer.searchText.utf8.count)
+            content = view
+            responder = view
+        } else { return }
+        if old !== content {
+            (old as? QLPreviewView)?.close()
+            old?.removeFromSuperview()
+            content.autoresizingMask = [.width, .height]
+            host.addSubview(content)
         }
-        context.coordinator.modified = modified
+        if context.coordinator.focusTick != focusTick || (focused && old !== content) {
+            host.window?.makeFirstResponder(responder)
+        }
+        context.coordinator.focusTick = focusTick
     }
 
-    static func dismantleNSView(_ view: QLPreviewView, coordinator: Coordinator) {
-        view.close()
+    static func dismantleNSView(_ host: NSView, coordinator: Coordinator) {
+        (host.subviews.first as? QLPreviewView)?.close()
     }
 }
 
-private struct PagedView: NSViewRepresentable {
-    let file: PagedFile
-    let url: URL?
-    let mode: Viewer.Mode
-    let focusTick: Int
-    let workspace: Workspace
-    let viewer: Viewer
+extension Workspace {
+    /// The same keys follow focus across the three native viewer controls.
+    func handleViewerKey(_ event: NSEvent) -> Bool {
+        guard let viewer, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
+        switch event.keyCode {
+        case 48: returnFocus()
+        case 53 where viewer.isSearchOpen: viewer.closeSearch()
+        case 53, 99: closeViewer()
+        default:
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "p" where viewer.canTogglePreview: viewer.togglePreview()
+            case "h" where viewer.canToggleHex: viewer.toggleHex()
+            case "/" where viewer.canFind: viewer.openSearch()
+            case "n" where viewer.canFindNext: viewer.findNext(backward: event.modifierFlags.contains(.shift))
+            default: return false
+            }
+        }
+        return true
+    }
+}
 
-    func makeNSView(context: Context) -> PagedTextView {
-        let view = PagedTextView()
-        view.focusTick = focusTick
-        return view
+private final class DocumentView: QLPreviewView {
+    weak var workspace: Workspace?
+    private var keyMonitor: Any?
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        guard window != nil else { return }
+        // Embedded previews can consume Tab, Escape and viewer shortcuts before the responder chain.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window, event.window === window,
+                  let focus = window.firstResponder as? NSView, focus !== self, focus.isDescendant(of: self),
+                  (focus as? NSTextView)?.isEditable != true else { return event }
+            return workspace?.handleViewerKey(event) == true ? nil : event
+        }
     }
 
-    func updateNSView(_ view: PagedTextView, context: Context) {
-        view.onLeave = workspace.returnFocus
-        view.onClose = workspace.closeViewer
-        view.onToggle = viewer.toggleHex
-        view.onFind = viewer.openSearch
-        view.onFindNext = { viewer.findNext(backward: $0) }
-        view.onScroll = { viewer.shownOffset = $0 }
-        view.onSay = workspace.say
-        view.show(file, url: url, hex: mode == .hex)
-        view.reveal(viewer.hit, tick: viewer.hitTick, length: viewer.searchText.utf8.count)
-        if view.focusTick != focusTick {
-            view.focusTick = focusTick
-            view.window?.makeFirstResponder(view)
+    override func keyDown(with event: NSEvent) {
+        if workspace?.handleViewerKey(event) == true { return }
+        // Tab may arrive before Quick Look installs its document. Resolve the target on navigation.
+        if let window, window.firstResponder === self, [49, 115, 116, 119, 121, 123, 124, 125, 126].contains(event.keyCode) {
+            var target = hitTest(NSPoint(x: frame.midX, y: frame.midY))
+            while let view = target, view !== self {
+                if view.acceptsFirstResponder, window.makeFirstResponder(view) {
+                    view.keyDown(with: event)
+                    return
+                }
+                target = view.superview
+            }
         }
+        super.keyDown(with: event)
     }
 }
 
@@ -175,14 +257,7 @@ final class PagedTextView: NSView {
     private static let inset: CGFloat = 8
     private static let charWidth = ("M" as NSString).size(withAttributes: [.font: font]).width
 
-    var focusTick = 0
-    var onLeave: () -> Void = {}
-    var onClose: () -> Void = {}
-    var onToggle: () -> Void = {}
-    var onFind: () -> Void = {}
-    var onFindNext: (Bool) -> Void = { _ in }
-    var onScroll: (Int64) -> Void = { _ in }
-    var onSay: (String) -> Void = { _ in }
+    weak var workspace: Workspace?
     /// Where a selection began and where it's been dragged or stepped to. In hex both ends are whole bytes.
     private var selection: (anchor: Int64, head: Int64)?
     /// The match being shown, and which search found it.
@@ -314,7 +389,7 @@ final class PagedTextView: NSView {
         scroller.knobProportion = CGFloat(max(Double(shown) / Double(max(file.size, 1)), 0.02))
         scroller.doubleValue = last > 0 ? Double(offset) / Double(last) : 0
         needsDisplay = true
-        onScroll(offset)
+        workspace?.viewer?.shownOffset = offset
     }
 
     private func move(by count: Int) {
@@ -440,11 +515,12 @@ final class PagedTextView: NSView {
     }
 
     @objc func copy(_ sender: Any?) {
-        guard let file, let range = selectedRange else { return onSay("Select some text first: drag across it, or ⇧ with the arrows.") }
+        guard let workspace else { return }
+        guard let file, let range = selectedRange else { return workspace.say("Select some text first: drag across it, or ⇧ with the arrows.") }
         let copied = file.copyText(from: range.lowerBound, to: range.upperBound, hex: isHex)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(copied.text, forType: .string)
-        onSay(copied.isCut ? "Copied the first 64 MB. Copy from the shell to take all of it." : "Copied \(FileSize.format(range.upperBound - range.lowerBound)).")
+        workspace.say(copied.isCut ? "Copied the first 64 MB. Copy from the shell to take all of it." : "Copied \(FileSize.format(range.upperBound - range.lowerBound)).")
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -477,6 +553,7 @@ final class PagedTextView: NSView {
             selection = nil
             return needsDisplay = true
         }
+        if workspace?.handleViewerKey(event) == true { return }
         switch event.keyCode {
         case 125: move(by: 1)
         case 126: move(by: -1)
@@ -484,18 +561,8 @@ final class PagedTextView: NSView {
         case 116: move(by: -visibleRows)
         case 115: jump(to: 0)
         case 119: jump(to: 1)
-        case 48: onLeave()
-        case 53, 99: onClose()
         default:
-            let plain = event.modifierFlags.isDisjoint(with: [.command, .control, .option])
-            let key = event.charactersIgnoringModifiers
-            if plain, key == "/" {
-                onFind()
-            } else if plain, key?.lowercased() == "n" {
-                onFindNext(event.modifierFlags.contains(.shift))
-            } else if key?.lowercased() == "h", plain {
-                onToggle()
-            } else if !event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
+            if !event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
                 super.keyDown(with: event)
             }
         }

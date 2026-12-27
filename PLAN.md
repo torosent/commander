@@ -85,7 +85,8 @@ Mac laptops have no Insert key, and F-keys are media keys by default, so every F
 | Connect to Server | ⌥⌘K |
 | Eject this panel's volume | ⌥⌘E |
 | View beside | F3 or ⌘Y |
-| Viewer: text or hex | H in the viewer, or ⌘⇧H |
+| Viewer: preview or source | P in the viewer, or ⌘J |
+| Viewer: hex or previous mode | H in the viewer, or ⌘⇧H |
 | Viewer: focus | Tab, and Tab again to leave |
 | Viewer: select, copy, select all | Drag or ⇧ with the arrows and Page keys, ⌘C, ⌘A |
 | Viewer: find, next, previous | / or ⌥⌘F, then Return or N, ⇧Return or ⇧N. ⌘G also finds the next |
@@ -643,6 +644,20 @@ Decided in M13:
 - The spike found `F_NOCACHE` alone still reads a fresh copy from memory, since its pages are already cached. Writing the copy's pages out and dropping them with `msync(MS_SYNC | MS_INVALIDATE)` first, then reading with `F_NOCACHE`, made a 1 GB read-back take ten times as long, which is the disk. So Verify does that, and catches a failing drive as well as a bad transfer, at the cost of reading each byte from the disk once. A volume that can't map files is still read back, if only from the cache, rather than every copy to it failing.
 - The setting is read as each job is queued, so changing it can't alter a job halfway. A move within one volume is a rename and has nothing to check. A file whose check fails is named in the job's report with the reason, like any other failure.
 - Browse Together follows a step only once the other panel has listed its folder, so quick steps in a row are followed in order. If that listing takes more than three seconds, as a sleeping network drive's can, the pairing ends and says so rather than leaving the panels apart under the mark. A folder that vanishes and sends a panel up counts as a jump. The other panel follows into an archive of the same name too, since archives list as folders, but not into an archive inside an archive, which doesn't open.
+
+### M14: Rich previews in View Beside
+
+- [x] Extend F3 / ⌘Y in the opposite panel. Route Word, Excel, PowerPoint, RTF and iWork to the existing Quick Look view, including local iWork document packages. Keep ordinary directories and app bundles out.
+- [x] Format JSON without rewriting strings, number literals, duplicate keys or key order. Invalid JSON stays readable as source.
+- [x] Highlight YAML, Swift, Python, JavaScript, TypeScript, shell, Go, Rust, C, C++, Java, C#, HTML, CSS, SQL and XML. Show logical line numbers outside copied text.
+- [x] Render Markdown headings, lists, tables and code with Foundation and AppKit, without loading linked resources.
+- [x] Switch between preview, source and hex by keyboard, header or command palette. Search and copy displayed text in rich text modes. Keep the paged reader for large files, command output and raw bytes.
+- [x] Update the prototype, keyboard map and viewer tests.
+- [ ] Try complex Office and iWork documents on a real display, including a bundled document, and check VoiceOver navigation and focus with Quick Look.
+
+Rich text uses at most 2 MiB of UTF-8 input and 4 MiB of formatted output. Output over that limit, or any line over 20,000 characters, falls back to source, because the text view lays out a whole line at once and a minified file would freeze the app. After 30,000 highlights or Markdown styles the rest stays plain, without losing formatting, line numbers or search. Saving the file on show keeps the place in it. Markdown above 256 KiB shows source immediately while the preview renders. Only one Markdown parse runs at a time, and queued files the cursor has left are skipped.
+
+Text files with ambiguous extensions such as `.key` and `.ts` stay searchable. Quick Look controls document layout and may not reproduce every feature; Open With remains available on the file. Page and arrow keys navigate the embedded document, while Tab, Esc, H and F3 still reach Commander. Search in Commander applies to text and hex, not Quick Look's document internals.
 
 ## Open questions
 

@@ -484,6 +484,7 @@ public final class Workspace {
     }
 
     public func closeViewer() {
+        viewer?.stopOpening()
         viewer = nil
         returnFocus()
     }

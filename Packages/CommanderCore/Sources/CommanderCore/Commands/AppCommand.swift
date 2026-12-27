@@ -68,10 +68,11 @@ extension Workspace {
         let chosen = panel.selectionCount > 0 && idle
         var list = [
             AppCommand("View Beside", "F3 or ⌘Y", "eye") { [self] in toggleViewer() },
-            AppCommand("Show as Text or Hex", "⌘⇧H", "number", enabled: viewer != nil) { [self] in viewer?.toggleHex() },
-            AppCommand("Find in Viewer", "/ or ⌥⌘F", "text.magnifyingglass", enabled: viewer?.file != nil) { [self] in viewer?.openSearch() },
-            AppCommand("Find Next in Viewer", "N or ⌘G", "chevron.down", enabled: viewer?.searchText.isEmpty == false) { [self] in viewer?.findNext() },
-            AppCommand("Find Previous in Viewer", "⇧N", "chevron.up", enabled: viewer?.searchText.isEmpty == false) { [self] in viewer?.findNext(backward: true) },
+            AppCommand("Toggle Preview and Source", "P or ⌘J", "doc.richtext", enabled: viewer?.canTogglePreview == true) { [self] in viewer?.togglePreview() },
+            AppCommand("Toggle Hex View", "H or ⌘⇧H", "number", enabled: viewer?.canToggleHex == true) { [self] in viewer?.toggleHex() },
+            AppCommand("Find in Viewer", "/ or ⌥⌘F", "text.magnifyingglass", enabled: viewer?.canFind == true) { [self] in viewer?.openSearch() },
+            AppCommand("Find Next in Viewer", "N or ⌘G", "chevron.down", enabled: viewer?.canFindNext == true) { [self] in viewer?.findNext() },
+            AppCommand("Find Previous in Viewer", "⇧N", "chevron.up", enabled: viewer?.canFindNext == true) { [self] in viewer?.findNext(backward: true) },
             AppCommand("Quick Look", "⇧F3 or ⌘⇧Y", "eye.circle") { [self] in desktop.quickLook() },
             AppCommand("Edit", "F4 or ⌘E", "pencil") { [self] in edit() },
             AppCommand("Copy to Other Panel", "F5 or ⌘⇧C", "doc.on.doc", enabled: chosen) { [self] in begin(.copy) },
