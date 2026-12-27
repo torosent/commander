@@ -67,6 +67,14 @@ public final class PagedFile: Sendable {
 
     // MARK: Text
 
+    /// Read from the same descriptor as the paged view, even if the path was replaced.
+    func previewText(size: Int64) -> String? {
+        guard size > 0, size <= ViewerPreview.inputLimit else { return nil }
+        let data = bytes(at: 0, count: Int(size))
+        guard data.count == size, self.size == size, !data.contains(0) else { return nil }
+        return String(validating: data, as: UTF8.self)
+    }
+
     /// Rows starting at `offset`, wrapped at `columns`.
     public func rows(from offset: Int64, count: Int, columns: Int) -> [Row] {
         let window = bytes(at: offset, count: count * (columns * 4 + 1))

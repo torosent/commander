@@ -23,6 +23,8 @@ colors:
   line: "#3A3936"
   ink: "#ECE8DE"
   dim: "#A7A296"
+  syntax-blue: "#92C8FF"
+  syntax-violet: "#D5B4FA"
   cur: "#D9D5CA"
   cur-ink: "#1A1917"
   field: "#161514"
@@ -35,6 +37,8 @@ colors:
   light-line: "#CFCABD"
   light-ink: "#1E1D1B"
   light-dim: "#5E5A51"
+  light-syntax-blue: "#17538A"
+  light-syntax-violet: "#693991"
   light-cur: "#2B2A27"
   light-cur-ink: "#F3F1EB"
   light-field: "#FBFAF6"
@@ -269,6 +273,7 @@ A warm graphite neutral range carries three saturated action colours, and each a
 - **Hairline** (#3A3936, light #CFCABD): Inner dividers within panels, field strokes, and the error row band.
 - **Ink** (#ECE8DE, light #1E1D1B): Primary text, marked rows, and headings in the status bar.
 - **Dim Ink** (#A7A296, light #5E5A51): Secondary columns, labels, shortcuts, hints, and status bar messages.
+- **Viewer syntax**: Blue (#92C8FF, light #17538A) and semibold for keys and keywords, violet (#D5B4FA, light #693991) for strings and numbers. Comments and line numbers use Dim Ink. These are for file contents only, never actions or status.
 - **Cursor Band** (#D9D5CA with ink #1A1917; light inverts to #2B2A27 with ink #F3F1EB): The cursor row, highlighted menu and palette items, the focus ring, text selection, and neutral commit buttons.
 - **Field** (#161514, light #FBFAF6): Text inputs, sunk below the deck.
 - **Neutral Key** (#3A3834 with highlight #55524C; light #C9C5BA with highlight #ECE9E1): Every key and button without an action colour.
@@ -390,6 +395,8 @@ Tabs are 24px with 6px top corners, dim on the case until selected, when they ta
 
 ### Menus and Palette
 The context menu is 230px on the deck with 24px items, icons and right-aligned shortcuts, and the cursor band as its highlight. The command palette is a 520px sheet with a 40px input and 28px items, opened from the title bar command field or ⌘K. The viewer opens in the opposite panel, not a window.
+
+The viewer's 28px header holds the filename, available modes and close button. The current mode uses a neutral band and semibold label. Line numbers mark logical lines, not wrapped fragments, and stay outside selections. Rendered Markdown uses system text for prose and monospace for code. The footer keeps file size and date, with a plain ink explanation if formatting fails.
 
 ### Native Translation
 This record comes from an HTML prototype of a native SwiftUI and AppKit app, and native controls will differ in these places.

@@ -12,6 +12,8 @@ enum Palette {
     static let band = adaptive(dark: 0x3A3936, light: 0xCFCABD)
     static let ink = adaptive(dark: 0xECE8DE, light: 0x1E1D1B, darkContrast: 0xFFFFFF, lightContrast: 0x000000)
     static let dim = adaptive(dark: 0xA7A296, light: 0x5E5A51, darkContrast: 0xD6D2C8, lightContrast: 0x3A3833)
+    static let syntaxBlue = adaptive(dark: 0x92C8FF, light: 0x17538A)
+    static let syntaxViolet = adaptive(dark: 0xD5B4FA, light: 0x693991)
     static let cursor = adaptive(dark: 0xD9D5CA, light: 0x2B2A27)
     static let cursorInk = adaptive(dark: 0x1A1917, light: 0xF3F1EB)
     static let key = adaptive(dark: 0x3A3834, light: 0xC9C5BA)

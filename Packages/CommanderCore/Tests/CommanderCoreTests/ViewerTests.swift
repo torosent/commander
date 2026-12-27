@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import CommanderCore
 
@@ -219,6 +220,318 @@ import Testing
         viewer.follow(package)
         await viewer.loaded()
         #expect(viewer.notice == "Move the cursor to a file to view it.")
+    }
+
+    @Test func documentPreviewsReturnFromHexAndSkipCloudPackages() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        for ext in ["doc", "DOCX", "xls", "xlsx", "ppt", "pptx", "rtf", "pdf", "pages", "numbers", "key"] {
+            let url = temp.url.appending(path: "sample.\(ext)")
+            let bytes: [UInt8] = switch ext {
+            case "rtf": Array(#"{\rtf1 Hello}"#.utf8)
+            case "doc", "xls", "ppt": [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
+            case "pdf": Array("%PDF-1.7".utf8)
+            default: [0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]
+            }
+            try Data(bytes).write(to: url)
+            viewer.follow(entry(url))
+            await viewer.loaded()
+            #expect(viewer.mode == .quickLook)
+            #expect(!viewer.canFind)
+            viewer.toggleHex()
+            #expect(viewer.mode == .hex)
+            viewer.toggleHex()
+            #expect(viewer.mode == .quickLook)
+        }
+        for ext in ["pages", "numbers", "key"] {
+            let name = "bundle.\(ext)"
+            let folder = try temp.folder(name)
+            var item = FileEntry(url: folder, fileName: name, size: nil, modified: nil, isDirectory: true, isPackage: true)
+            viewer.follow(item)
+            await viewer.loaded()
+            #expect(viewer.mode == .quickLook && viewer.url == folder)
+            #expect(!viewer.canToggleHex)
+            item.cloud = .inCloud
+            viewer.follow(item)
+            #expect(viewer.url == nil && viewer.notice != nil)
+            viewer.follow(entry(folder, isDirectory: true))
+            #expect(viewer.url == nil)
+        }
+    }
+
+    @Test func textWithADocumentExtensionStaysSearchable() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        for name in ["server.key", "notes.doc"] {
+            let url = temp.url.appending(path: name)
+            try Data("plain text".utf8).write(to: url)
+            viewer.follow(entry(url))
+            await viewer.loaded()
+            #expect(viewer.mode == .text && viewer.canFind)
+            viewer.searchText = "text"
+            viewer.findNext()
+            await viewer.searched()
+            #expect(viewer.hit == 6)
+            viewer.toggleHex()
+            viewer.toggleHex()
+            #expect(viewer.mode == .text)
+        }
+    }
+
+    @Test func jsonAcceptsUnboundedNumbersButNotMalformedTokens() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        for (index, value) in ["1e400", "-1.23000E+9999", "0.001e-900", String(repeating: "9", count: 410)].enumerated() {
+            let url = temp.url.appending(path: "valid\(index).json")
+            let source = index == 0 ? "\u{feff}\(value)" : "[\(value)]"
+            try Data(source.utf8).write(to: url)
+            viewer.follow(entry(url))
+            await viewer.loaded()
+            #expect(viewer.preview?.text == (index == 0 ? value : "[\n  \(value)\n]"))
+        }
+        for (index, value) in ["01", "+1", "-.5", "1.", "1e", "1e+", "1e400 2", "1e400,", #""\q""#].enumerated() {
+            let url = temp.url.appending(path: "bad\(index).json")
+            try Data("[\(value)]".utf8).write(to: url)
+            viewer.follow(entry(url))
+            await viewer.loaded()
+            #expect(viewer.mode == .text && viewer.previewNotice == "Invalid JSON. Showing source.", "\(value)")
+        }
+    }
+
+    @Test func exhaustingHighlightsStillFormatsAndSearchesTheEntireDocument() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        let url = temp.url.appending(path: "records.json")
+        let row = #"{"a":1,"b":2,"c":3,"d":4,"e":5},"#
+        let source = "[" + String(repeating: row, count: 3000) + #"{"last":true}]"#
+        try Data(source.utf8).write(to: url)
+        viewer.follow(entry(url))
+        await viewer.loaded()
+        let preview = try #require(viewer.preview)
+        #expect(viewer.mode == .preview && viewer.previewNotice == nil)
+        #expect(preview.text.hasPrefix("[\n  {\n"))
+        #expect(preview.text.hasSuffix("    \"last\": true\n  }\n]"))
+        #expect(preview.lineStarts.count > 21_000)
+        viewer.searchText = "\"last\": true"
+        viewer.findNext()
+        await viewer.searched()
+        #expect(viewer.previewHit == (preview.text as NSString).range(of: viewer.searchText))
+    }
+
+    @Test func largeMarkdownCanBeReadWhileRenderingAndNeverReplacesANewerFile() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        /// Runs `act` as soon as the source shows, which is always before the preview can replace it.
+        func openSource(_ url: URL, then act: @escaping @MainActor () -> Void) async {
+            await withCheckedContinuation { done in
+                withObservationTracking { _ = viewer.url } onChange: {
+                    Task { @MainActor in
+                        #expect(viewer.url == url && viewer.mode == .text && viewer.canFind)
+                        act()
+                        done.resume()
+                    }
+                }
+                viewer.follow(entry(url))
+            }
+        }
+        let url = temp.url.appending(path: "CHANGELOG.md")
+        let source = String(repeating: "## Release\n\nNotes for this build.\n\n", count: 8500)
+        try Data(source.utf8).write(to: url)
+        await openSource(url) { viewer.openSearch() }
+        await viewer.loaded()
+        #expect(viewer.mode == .text && viewer.isSearchOpen)
+        #expect(viewer.preview?.text.hasPrefix("Release\nNotes") == true)
+        viewer.closeSearch()
+        viewer.togglePreview()
+        #expect(viewer.mode == .preview)
+        let next = temp.url.appending(path: "next.md")
+        try Data(source.utf8).write(to: next)
+        let final = temp.url.appending(path: "last.md")
+        try Data("# Final".utf8).write(to: final)
+        await openSource(next) { viewer.follow(entry(final)) }
+        await viewer.loaded()
+        #expect(viewer.url == final && viewer.preview?.text == "Final")
+    }
+
+    @Test func jsonFormattingOnlyChangesWhitespaceAndFindUsesTheDisplayedText() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        let url = temp.url.appending(path: "data.json")
+        let original = #"{"z":"🍐, } \"[","a":[1.2000e+3,{},[]],"a":9007199254740993123}"#
+        try Data(original.utf8).write(to: url)
+        viewer.follow(entry(url))
+        await viewer.loaded()
+        let preview = try #require(viewer.preview)
+        #expect(viewer.mode == .preview)
+        #expect(preview.text == #"""
+        {
+          "z": "🍐, } \"[",
+          "a": [
+            1.2000e+3,
+            {},
+            []
+          ],
+          "a": 9007199254740993123
+        }
+        """#)
+        #expect(preview.spans.filter { $0.style == .key }.count == 3)
+        viewer.searchText = #""a": "#
+        viewer.findNext()
+        await viewer.searched()
+        #expect(viewer.previewHit == (preview.text as NSString).range(of: viewer.searchText))
+        viewer.findNext(backward: true)
+        await viewer.searched()
+        #expect(viewer.previewHit == (preview.text as NSString).range(of: viewer.searchText, options: .backwards))
+        viewer.toggleHex()
+        #expect(viewer.previewHit == nil)
+        viewer.toggleHex()
+        #expect(viewer.mode == .preview)
+        viewer.togglePreview()
+        viewer.findNext()
+        await viewer.searched()
+        #expect(viewer.hit == nil && viewer.searchNotice == "Not found.")
+        viewer.toggleHex()
+        viewer.toggleHex()
+        #expect(viewer.mode == .text)
+        #expect(try Data(contentsOf: url) == Data(original.utf8))
+    }
+
+    @Test func invalidOrOversizedFilesKeepThePagedReader() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        let url = temp.url.appending(path: "bad.json")
+        try Data("[1,]".utf8).write(to: url)
+        viewer.follow(entry(url))
+        await viewer.loaded()
+        #expect(viewer.previewNotice != nil && viewer.notice == nil)
+        #expect(viewer.mode == .text && viewer.canFind)
+        try Data("{\"fixed\":true}".utf8).write(to: url, options: .atomic)
+        viewer.follow(entry(url))
+        await viewer.loaded()
+        #expect(viewer.mode == .preview && viewer.previewNotice == nil)
+        viewer.togglePreview()
+        try Data("[]".utf8).write(to: url, options: .atomic)
+        viewer.follow(entry(url))
+        await viewer.loaded()
+        #expect(viewer.mode == .text && viewer.preview?.text == "[]")
+        let large = temp.url.appending(path: "large.swift")
+        try Data(repeating: 65, count: ViewerPreview.inputLimit + 1).write(to: large)
+        viewer.follow(entry(large))
+        await viewer.loaded()
+        #expect(viewer.mode == .text && viewer.preview == nil && viewer.previewNotice == nil)
+        let deep = temp.url.appending(path: "deep.json")
+        let nested = String(repeating: "[", count: 100) + String(repeating: "0,", count: 22000) + "0" + String(repeating: "]", count: 100)
+        try Data(nested.utf8).write(to: deep)
+        viewer.follow(entry(deep))
+        await viewer.loaded()
+        #expect(viewer.previewNotice == "Preview too complex. Showing source.")
+        #expect(viewer.mode == .text && viewer.file != nil)
+    }
+
+    @Test func markdownKeepsBlocksSeparateAndFindsOnlyVisibleText() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        let url = temp.url.appending(path: "README.md")
+        let source = """
+        # Status
+
+        - First **item**
+        - [Second](https://example.invalid)
+          1. Nested **item**
+
+        | A | B |
+        |---|---|
+        | x | y |
+        |   | z |
+
+        ```
+        foo()
+        ```
+        """
+        try Data(source.utf8).write(to: url)
+        viewer.follow(entry(url))
+        await viewer.loaded()
+        let preview = try #require(viewer.preview)
+        #expect(preview.text.contains("Status\n• First item\n• Second\n  1. Nested item\n\nA\tB\nx\ty\n\tz\n\nfoo()"))
+        #expect(!preview.text.contains("example.invalid"))
+        #expect(preview.spans.contains { $0.style == .heading(1) })
+        #expect(preview.spans.contains { $0.style == .code })
+        #expect(preview.lineStarts.isEmpty)
+        try Data("One.\n\nTwo.\n\n> Quoted\n>\n> - inner\n>\n> > deeper\n\nAfter".utf8).write(to: url)
+        viewer.follow(entry(url))
+        await viewer.loaded()
+        #expect(viewer.preview?.text == "One.\n\nTwo.\n\n│ Quoted\n│ • inner\n│ │ deeper\n\nAfter")
+    }
+
+    @Test func typeScriptIsTextUnlessItIsVideo() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        let source = temp.url.appending(path: "app.ts")
+        try Data("export const a = 1\n".utf8).write(to: source)
+        viewer.follow(entry(source))
+        await viewer.loaded()
+        #expect(viewer.mode == .preview && viewer.preview?.label == "Highlighted" && viewer.canFind)
+        let video = temp.url.appending(path: "clip.ts")
+        try Data([0x47, 0x40, 0x00, 0x10, 0x00, 0xff]).write(to: video)
+        viewer.follow(entry(video))
+        await viewer.loaded()
+        #expect(viewer.mode == .quickLook)
+    }
+
+    @Test func onlyOverlongLinesLoseThePreview() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        func open(_ name: String, _ text: String) async throws {
+            let url = temp.url.appending(path: name)
+            try Data(text.utf8).write(to: url)
+            viewer.follow(entry(url))
+            await viewer.loaded()
+        }
+        for name in ["bundle.min.js", "bundle.md"] {
+            try await open(name, String(repeating: "a", count: ViewerPreview.lineLimit + 1))
+            #expect(viewer.mode == .text && viewer.previewNotice == "Preview too complex. Showing source.")
+            try await open("fits-" + name, String(repeating: "a", count: ViewerPreview.lineLimit))
+            #expect(viewer.mode == .preview)
+        }
+        try await open("numbers.json", "[" + String(repeating: "0,", count: 100_500) + "0]")
+        #expect(viewer.mode == .preview && viewer.preview?.lineStarts.count == 100_503)
+        try await open("list.md", String(repeating: "- **Fix** in `core`\n", count: ViewerPreview.spanLimit / 2 + 1) + "- last\n")
+        #expect(viewer.mode == .preview && viewer.preview?.text.hasSuffix("• last") == true)
+    }
+
+    @Test func highlightingFollowsEachLanguagesQuotesAndComments() throws {
+        func spans(_ source: String, _ ext: String) throws -> [String] {
+            try Syntax.highlight(source, ext: ext).map { "\($0.style) \((source as NSString).substring(with: $0.range))" }
+        }
+        #expect(try spans("note: don't stop # why", "yaml") == ["key note", "comment # why"])
+        #expect(try spans("url: http://x/#frag", "yaml") == ["key url"])
+        #expect(try spans("a: 'it''s'", "yaml") == ["key a", "string 'it'", "string 's'"])
+        #expect(try spans("<p>don't</p>", "html") == ["key <p", "key </p"])
+        #expect(try spans("n=$#; echo hi # why", "sh") == ["key n", "keyword echo", "comment # why"])
+        #expect(try spans("fn f<'a>(x: &'a str) { '\"'; '\\''; \"s\" }", "rs") == ["keyword fn", "string '\"'", "string '\\''", "string \"s\""])
+        #expect(try spans("\"\"\"Doc\nimport \"this\"\n\"\"\"\ndef f", "py") == ["string \"\"\"Doc\nimport \"this\"\n\"\"\"", "keyword def"])
+        #expect(try spans("f'if' # x", "py") == ["string 'if'", "comment # x"])
+    }
+
+    @Test func syntaxPreservesSourceAndSeparatesCommentsFromStrings() async throws {
+        let temp = try TempFolder()
+        let viewer = Viewer()
+        for (ext, source) in [("yml", "  name: \"# not a comment\" # note\n"), ("swift", "let s = \"// literal\" // note\n")] {
+            let url = temp.url.appending(path: "sample.\(ext)")
+            try Data(source.utf8).write(to: url)
+            viewer.follow(entry(url))
+            await viewer.loaded()
+            let preview = try #require(viewer.preview)
+            #expect(preview.text == source)
+            #expect(preview.spans.map(\.style) == [ext == "yml" ? .key : .keyword, .string, .comment])
+            #expect(preview.lineStarts == [0, source.utf16.count])
+        }
+        for (ext, token) in [("py", "def"), ("js", "const"), ("ts", "interface"), ("sh", "echo"), ("go", "func"),
+                             ("rs", "fn"), ("c", "int"), ("cpp", "class"), ("java", "public"), ("cs", "using"),
+                             ("html", "<div>"), ("xml", "<item/>"), ("css", "color: blue"), ("sql", "SELECT")] {
+            let spans = try Syntax.highlight(token, ext: ext)
+            #expect(spans.first?.range.location == 0, "Missing highlight for \(ext)")
+        }
     }
 
     @Test func aSavedFileReloadsAndKeepsItsView() async throws {

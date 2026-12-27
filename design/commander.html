@@ -103,7 +103,8 @@ input[type=checkbox]{accent-color:var(--cur)}
 .menu button{width:100%;height:24px;padding:0 8px;border-radius:4px;display:flex;align-items:center;gap:8px;text-align:left}.menu button kbd{margin-left:auto}.menu button.on{background:var(--cur);color:var(--cur-ink)}.menu button.on kbd{color:inherit}
 .menu small{display:block;padding:7px 8px 3px;font-size:11px;color:var(--dim)}.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 .p.vw{grid-template-rows:28px minmax(0,1fr) 24px}.p.vw:has(.vf){grid-template-rows:28px 30px minmax(0,1fr) 24px}
-.vh{display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--case);border-bottom:1px solid var(--line);font-weight:600}.vh span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vh button{margin-left:auto;height:20px}
+.vh{display:flex;align-items:center;gap:6px;padding:0 8px;background:var(--case);border-bottom:1px solid var(--line);font-weight:600}.vh span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}.vh button{height:20px;color:var(--dim);font:400 11px -apple-system,sans-serif;padding:0 4px}.vh button[aria-pressed=true]{background:var(--line);color:var(--ink);font-weight:600;border-radius:4px}
+.vb.prose{font:13px/1.5 -apple-system,sans-serif}.vb.prose strong{font-size:17px}.vb.numbered{counter-reset:line}.vb.numbered div:before{counter-increment:line;content:counter(line);display:inline-block;text-align:right;width:3ch;margin-right:12px;color:var(--dim);user-select:none}.vb.numbered b{color:#92c8ff}.vb.numbered i{color:#d5b4fa;font-style:normal}[data-theme=light] .vb.numbered b{color:#17538a}[data-theme=light] .vb.numbered i{color:#693991}
 .info{width:480px}.info .ih{display:flex;align-items:center;gap:10px;padding:12px;border-bottom:1px solid var(--line)}.info .ih b{display:block}.info .ih button{margin-left:auto}
 .info dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0;padding:12px}.info dt{color:var(--dim);text-align:right}.info dd{margin:0;overflow:hidden;text-overflow:ellipsis}
 .info input[type=text]{font:12px ui-monospace,"SF Mono",Menlo,monospace}.info .perm{display:grid;grid-template-columns:auto repeat(3,auto);gap:2px 12px;justify-content:start;align-items:center}.info input[type=checkbox]{width:13px;height:13px;min-width:0;padding:0;margin:0;justify-self:center}.info .note{padding:0 12px;height:28px;display:flex;align-items:center;color:var(--dim);border-top:1px solid var(--line)}
@@ -259,7 +260,8 @@ LICENSE||11.4 KB|03 Sep 14:37
 README|md|2.6 KB|02 Jul 18:20`;
 const TEXT={md:'# Atlas 1.8.2\n\n## Fixed\n- Sync no longer stalls on network volumes\n- Update feed retries after a timeout\n\n## Changed\n- Settings moved to a single window\n',
 xml:'<?xml version="1.0"?>\n<rss version="2.0">\n  <channel>\n    <title>Atlas</title>\n    <item>\n      <title>1.8.2</title>\n      <enclosure url="https://example.com/atlas-1.8.2.dmg"/>\n    </item>\n  </channel>\n</rss>\n',
-json:'{\n  "name": "atlas",\n  "version": "1.8.2",\n  "build": 4182,\n  "channel": "stable"\n}\n',
+json:'{"name":"atlas","version":"1.8.2","build":4182,"channel":"stable"}',
+ts:'export const version: string = "1.8.2";\n',
 yml:'version: 1.8.2\nfiles:\n  - url: atlas-1.8.2-arm64.zip\n  - url: atlas-1.8.2-x64.zip\nreleaseDate: 2026-10-28\n',
 txt:'1.8.2\n',csv:'package,version,license\nreact,18.3.1,MIT\nelectron,33.2.0,MIT\n',js:'export const version = "1.8.2";\nexport const channel = "stable";\n',css:'body {\n  margin: 0;\n  font: 13px system-ui;\n}\n',html:'<!doctype html>\n<title>Atlas</title>\n<div id="root"></div>\n'};
 const SRC=parse(`app|||29 Oct 18:02
@@ -271,6 +273,8 @@ vite-env.d|ts|88 B|03 Sep 14:37`);
 const DL=parse(`atlas-1.8.2-arm64 (1)|dmg|412.6 MB|30 Oct 08:02
 RELEASE_NOTES copy|md|8.4 KB|29 Oct 17:40
 atlas-design-review|pdf|4.1 MB|30 Oct 11:02
+release-plan|docx|38 KB|30 Oct 11:15
+download-counts|numbers|96 KB|30 Oct 11:16
 export-2026-10|csv|18.6 MB|30 Oct 09:47
 fonts|zip|2.3 MB|26 Oct 14:20
 screenshot-2026-10-29|png|1.4 MB|29 Oct 21:13`);
@@ -313,17 +317,36 @@ const real=r=>!r.c||r.c==='k-mv'&&r.g==='move'||r.c==='k-rm'&&r.g==='trash';
 function selection(p=S.active){const t=tab(p);if(S.only)return [S.only];return t.marked.size?[...t.marked]:t.cur&&!t.cur.up?[t.cur]:[]}
 function say(text,cls=''){S.msg={text,cls};clearTimeout(say.t);say.t=setTimeout(()=>{S.msg=null;bar()},4500);bar()}
 
+function viewModes(i){if(!i||i.dir)return [];
+  if(!Object.hasOwn(TEXT,i.e))return ['Preview','Hex'];
+  if(i.b>2097152||['txt','csv'].includes(i.e))return ['Text','Hex'];
+  return [i.e==='json'?'Formatted':i.e==='md'?'Preview':'Highlighted','Source','Hex']}
+function viewMode(mode){if(!S.view||mode===S.vm||!viewModes(A().cur).includes(mode))return;
+  if(mode==='Hex')S.beforeHex=S.vm;S.vm=mode;S.vf=null;render();document.querySelector('.vw .vb,.vw .empty')?.focus()}
+function viewHex(){viewMode(S.vm==='Hex'?S.beforeHex:'Hex')}
+function viewSource(){const modes=viewModes(A().cur);if(modes.length===3)viewMode(S.vm===modes[0]?'Source':modes[0])}
+function viewText(i){if(!i||i.dir||!Object.hasOwn(TEXT,i.e))return null;
+  const raw=TEXT[i.e];
+  if(S.vm==='Hex')return Array.from(new TextEncoder().encode(raw),b=>b.toString(16).padStart(2,'0')).join(' ');
+  if(S.vm==='Formatted')return JSON.stringify(JSON.parse(raw),null,2);
+  if(S.vm==='Preview')return raw.replace(/^#+ /gm,'').replace(/^- /gm,'• ');
+  return raw}
 function viewPanel(p){const i=A().cur,el=$('p'+p);el.className='p vw';
-  const vf=S.vf,text=i&&!i.dir?TEXT[i.e]:null,at=vf&&text&&vf.q?text.toLowerCase().indexOf(vf.q.toLowerCase(),vf.from||0):-1;
-  const shown=text==null?'':at<0?h(text):h(text.slice(0,at))+'<mark>'+h(text.slice(at,at+vf.q.length))+'</mark>'+h(text.slice(at+vf.q.length));
+  const modes=viewModes(i);if(S.viewed!==i){S.viewed=i;S.vm=modes[0];S.beforeHex=S.vm;S.vf=null}
+  const buttons=modes.map(m=>`<button data-a="viewmode" data-v="${m}" aria-pressed="${m===S.vm}">${m}</button>`).join('');
+  const vf=S.vf,text=viewText(i),at=vf&&text&&vf.q?text.toLowerCase().indexOf(vf.q.toLowerCase(),vf.from||0):-1;
+  let shown=text==null?'':at<0?h(text):h(text.slice(0,at))+'<mark>'+h(text.slice(at,at+vf.q.length))+'</mark>'+h(text.slice(at+vf.q.length));
+  const numbered=['Formatted','Highlighted'].includes(S.vm);
+  if(numbered&&at<0)shown=shown.split('\n').map(line=>'<div>'+line.replace(/&quot;.*?&quot;|\b(?:const|export|let|\d+)\b|\b[\w-]+(?=:)|&lt;\/?[\w-]+/g,(s,n,t)=>s.startsWith('&quot;')&&t[n+s.length]!==':'||/^\d/.test(s)?`<i>${s}</i>`:`<b>${s}</b>` )+'</div>').join('');
+  if(S.vm==='Preview'&&text)shown=shown.split('\n').map((s,n)=>TEXT.md.split('\n')[n]?.startsWith('#')?`<strong>${s}</strong>`:s).join('\n');
   if(vf)vf.at=at;
-  const body=!i||i.dir?'<div class="empty">Move the cursor to a file to view it.</div>':text!=null?`<div class="vb">${shown}</div>`:`<div class="empty">Quick Look shows ${i.e?'.'+h(i.e):'this'} files in the real app.</div>`;
+  const body=!i||i.dir?'<div class="empty">Move the cursor to a file to view it.</div>':text!=null?`<div tabindex="0" class="vb ${numbered?'numbered':S.vm==='Preview'?'prose':''}">${shown}</div>`:`<div class="empty" tabindex="0">${S.vm==='Hex'?'Hex view':'Quick Look'} shows ${i.e?'.'+h(i.e):'this'} files in the real app.</div>`;
   const bar=vf?`<div class="vf">${ico('search')}<input id="vfIn" aria-label="Find in file" placeholder="Find in file" value="${h(vf.q)}"><span>${vf.q&&at<0?'Not found.':'↩ next · ⇧↩ previous'}</span></div>`:'';
-  el.innerHTML=`<div class="vh">${ico(i&&i.dir?'folder':'file')}<span>${i?h(full(i)):'Viewer'}</span><button data-a="closeview" aria-label="Close viewer">${ico('close')}</button></div>${bar}${body}<div class="foot"><span>${i?.s||''}</span><span>${i?.d||''}</span></div>`;
+  el.innerHTML=`<div class="vh">${ico(i&&i.dir?'folder':'file')}<span>${i?h(full(i)):'Viewer'}</span>${buttons}<button data-a="closeview" aria-label="Close viewer">${ico('close')}</button></div>${bar}${body}<div class="foot"><span>${i?.s||''}</span><span>${i?.d||''}</span></div>`;
   if(vf&&vf.focus){vf.focus=false;const f=$('vfIn');f.focus();f.setSelectionRange(f.value.length,f.value.length)}}
 // Find in the viewer, opened with / or ⌥⌘F. Return steps to the next match, wrapping round at the end.
 function viewFind(){if(!S.view)return say('Open the viewer with F3 first.');S.vf={q:S.vf?.q||'',from:0,focus:true};render()}
-function viewNext(back){const vf=S.vf,i=A().cur,text=i&&TEXT[i.e];if(!vf||!text||!vf.q)return;const l=text.toLowerCase(),q=vf.q.toLowerCase();
+function viewNext(back){const vf=S.vf,text=viewText(A().cur);if(!vf||!text||!vf.q)return;const l=text.toLowerCase(),q=vf.q.toLowerCase();
   let at=back?l.lastIndexOf(q,Math.max((vf.at??0)-1,0)):l.indexOf(q,(vf.at??-1)+1);if(at<0||back&&at>=(vf.at??0))at=back?l.lastIndexOf(q):l.indexOf(q);vf.from=Math.max(at,0);vf.focus=true;render()}
 function panel(p){
   if(S.view&&p===1-S.active) return viewPanel(p);
@@ -734,7 +757,8 @@ function palette(on){S.pal=on?{q:'',i:0}:null;$('pal').classList.toggle('on',on)
 const palHits=()=>CMDS.filter(c=>(S.mode==='browse'&&!S.ib||c[0].startsWith('Switch'))&&c[0].toLowerCase().includes(S.pal.q));
 function palList(){const l=palHits();$('palList').innerHTML=l.length?l.map((c,i)=>`<button class="${i===S.pal.i?'on':''}" data-a="palrun" data-v="${i}">${ico(c[2])}${c[0]}<kbd>${c[1]}</kbd></button>`).join(''):'<div class="empty">No command matches.</div>';$('palList').querySelector('.on')?.scrollIntoView({block:'nearest'})}
 function palRun(i){const c=palHits()[i];palette(false);if(c)c[3]()}
-function viewer(){press('view');if(S.mode!=='browse')return;S.view=!S.view;render()}
+CMDS.push(['Toggle Preview and Source','P or ⌘J','eye',viewSource],['Toggle Hex View','H or ⌘⇧H','eye',viewHex]);
+function viewer(){press('view');if(S.mode!=='browse')return;S.viewed=null;S.view=!S.view;render()}
 function closeView(){S.view=false;S.vf=null;render()}
 function edit(){press('edit');const i=A().cur;i&&!i.dir?say(`${h(full(i))} opens in your default editor in the real build.`):say('Move the cursor to a file to edit it.')}
 function newFolder(){press('new');if(A().ro||A().res)return say('Open a folder first.');S.nfLink=null;S.nfFile=false;S.nf='New folder';render()}
@@ -758,7 +782,7 @@ function mark(){const t=A(),i=t.cur;if(!i||i.up)return move(1);if(i.dir&&!i.calc
 function find(){const t=A(),q=S.qs,hit=sortItems(shown(t).map(i=>({i})),t.sort).find(r=>full(r.i).toLowerCase().includes(q));if(hit)t.cur=hit.i;render()}
 
 const ACT={infoclose:()=>info(false),bmgo:d=>bmGo(+d.v),ucgo:d=>ucGo(+d.v),back:d=>{S.active=+d.p;step('hist','fwd','No earlier folder.')},forward:d=>{S.active=+d.p;step('fwd','hist','No later folder.')},ibrun:()=>ibRun(),ibcancel:()=>ibCancel(),menurun:d=>menuRun(+d.v),palette:()=>palette(true),view:viewer,edit,copy:()=>begin('copy'),move:()=>begin('move'),new:newFolder,trash:()=>begin('trash'),compress:()=>begin('compress'),extract:()=>begin('extract'),rename:startRename,compare:startCompare,cancel:()=>closeMode(),closeview:closeView,stop,
-  fmt:d=>{S.op.items[0].e=d.v;render()},
+  viewmode:d=>viewMode(d.v),fmt:d=>{S.op.items[0].e=d.v;render()},
   run:()=>S.mode==='rename'?applyRename():S.mode==='compare'?runSync():S.mode==='cleanup'?runCleanup():run(),
   clrow:d=>{S.cl.cur=+d.v;clLists()},cllane:d=>{S.cl.cur=+d.v;clToggle(+d.v)},empty:clAsk,clno:()=>{S.cl.ask=false;bar()},clempty:clEmpty,clgroup:d=>clGroup(d.v),clhome:d=>clHome(d.v==='true'),
   conf:d=>{S.op.conf=d.v;render()},tab:d=>{if(S.panels[d.p].tab!==+d.v)apart();S.panels[d.p].tab=+d.v;S.active=+d.p;render()},by:d=>{S.cp.by=d.v;cpAuto(S.cp);cpOpts();cpLists()},only:d=>cpOnly(d.v==='true'),
@@ -821,6 +845,12 @@ addEventListener('keydown',e=>{
   if(sh&&k==='F10'){stop();return cursorMenu()}
   if(sh&&k==='F6'){stop();return startIR()}
   if(sh&&k==='F4'){stop();return newFile()}
+  if(S.view&&!inField){
+    const focused=e.target.matches('.vw .vb,.vw .empty');
+    if(k==='Tab'){stop();return focused?e.target.blur():document.querySelector('.vw .vb,.vw .empty')?.focus()}
+    if(c&&lk==='j'||focused&&!c&&lk==='p'){stop();return viewSource()}
+    if((c&&sh||focused&&!c)&&lk==='h'){stop();return viewHex()}
+    if(focused&&['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(k))return}
   if(S.view&&k==='/'&&!c&&!inField){stop();return viewFind()}
   if(c&&!sh&&!e.altKey&&lk==='i'){stop();return info(true)}
   if(c&&e.altKey&&e.code==='KeyN'){stop();return newFile()}

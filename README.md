@@ -46,7 +46,8 @@ Commander keeps two folders on screen, so you always see where files are coming 
 - Compare two folders by name and date, size or content, then sync them with a preview of every row
 - Line-by-line differences for text files
 - Find Files by name and content, with results in a tab
-- A paged text and hex viewer that opens multi-GB files at once, and Quick Look for images, PDFs and media
+- View Beside follows the cursor with local Quick Look previews for Word, Excel, PowerPoint, Pages, Numbers, Keynote, PDF, RTF, images and media. Preview fidelity depends on macOS. Use Open With from the file’s context menu for the original app.
+- Read rendered Markdown, formatted JSON and highlighted YAML or code. Find and copy the displayed text, or switch to the original source. Nothing is written back. Large Markdown files show source while the preview loads. Rich previews are limited to 2 MiB of UTF-8 input; larger files use the paged text and hex viewer, which opens multi-GB files at once.
 
 **Everything else**
 - A command palette and a command line that runs in the current folder
@@ -83,6 +84,10 @@ Commander is still pre-release software, so keep backups of anything you can't l
 | Command palette | ⌘K |
 | Command line | ⌘L |
 | View beside | F3 or ⌘Y |
+| Focus viewer / return to files | Tab |
+| Toggle preview and source | P in viewer or ⌘J |
+| Toggle hex / return to previous mode | H in viewer or ⌘⇧H |
+| Find in viewer | / in viewer or ⌥⌘F |
 | Edit | F4 or ⌘E |
 | Copy to other panel | F5 or ⌘⇧C |
 | Move to other panel | F6 or ⌘⇧M |
